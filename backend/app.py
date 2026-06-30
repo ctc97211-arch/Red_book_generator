@@ -2,24 +2,22 @@
 
 运行：uvicorn backend.app:app --reload   （在项目根目录执行）
 """
-import json
-import logging
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
-from backend import config, jobs, skill_runtime
+from backend import config, extraction_service, jobs, pipeline_jobs, skill_runtime
 from backend.models import (
     ExtractedPost,
     ExtractRequest,
     GeneratedPost,
     GenerateRequest,
+    PipelineRunRequest,
     RunRequest,
 )
-from backend.scrapers.factory import detect_platform, get_scraper
+from backend.scrapers.factory import detect_platform
 from backend.scrapers.manual import build_from_manual
 
-log = logging.getLogger("uvicorn.error")
 app = FastAPI(title="模拟社交平台帖子仿写生成", version="0.1.0")
 
 
@@ -29,16 +27,22 @@ def health():
         "status": "ok",
         "llm_provider": config.LLM_PROVIDER,
         "n8n_enabled": bool(config.N8N_WEBHOOK_URL),
+        "pipeline": {
+            "extract_workflow": bool(config.N8N_EXTRACT_WEBHOOK_URL),
+            "rewrite_workflow": bool(config.N8N_REWRITE_WEBHOOK_URL),
+            "image_workflow": bool(config.N8N_IMAGE_WEBHOOK_URL or config.IMAGE_GENERATION_API_URL),
+            "tikhub_enabled": bool(config.TIKHUB_API_KEY),
+        },
     }
 
 
 @app.get("/api/sample")
 def sample():
     """返回一份样例抽取数据，供前端「填充样例」按钮使用（无网络也能演示）。"""
-    path = config.SAMPLE_DATA_DIR / "xhs_sample.json"
-    if not path.exists():
+    try:
+        return extraction_service.load_sample()
+    except FileNotFoundError:
         raise HTTPException(status_code=404, detail="无样例数据")
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @app.post("/api/extract", response_model=ExtractedPost)
@@ -54,21 +58,8 @@ def extract(req: ExtractRequest):
     if not req.url:
         raise HTTPException(status_code=400, detail="请提供链接 url，或手动粘贴 manual 内容。")
 
-    # 3) 走平台抓取器；任何异常都回退到 needs_manual
-    scraper = get_scraper(platform)
-    if scraper is None:
-        return ExtractedPost(
-            platform=platform, source_url=req.url, needs_manual=True,
-            raw={"note": f"无法识别或暂不支持的平台：{platform}。请手动粘贴正文。"},
-        )
-    try:
-        return scraper.fetch(req.url)
-    except Exception as exc:  # 理论上抓取器内部已兜底，这里再保一层
-        log.exception("scrape failed")
-        return ExtractedPost(
-            platform=platform, source_url=req.url, needs_manual=True,
-            raw={"note": f"抓取异常：{exc}。请手动粘贴正文。"},
-        )
+    # 3) 走统一抽取服务；任何异常都回退到 needs_manual
+    return extraction_service.extract_from_url(req.url)
 
 
 @app.post("/api/generate", response_model=GeneratedPost)
@@ -95,6 +86,24 @@ def run(req: RunRequest):
 @app.get("/api/jobs/{job_id}")
 def job_status(job_id: str):
     job = jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在或已过期。")
+    return job
+
+
+@app.post("/api/pipeline/run")
+def pipeline_run(req: PipelineRunRequest):
+    """一键流水线：URL → 信息抓取 → 文案替换 → 图片生成 → 成品整合。"""
+    url = (req.url or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="请先粘贴链接。")
+    job_id = pipeline_jobs.start_job(url, req.options, req.provider)
+    return {"jobId": job_id}
+
+
+@app.get("/api/pipeline/jobs/{job_id}")
+def pipeline_job_status(job_id: str):
+    job = pipeline_jobs.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在或已过期。")
     return job

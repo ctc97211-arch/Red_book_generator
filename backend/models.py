@@ -85,3 +85,10 @@ class RunRequest(BaseModel):
     extracted: ExtractedPost
     options: Optional[GenerateOptions] = None
     provider: Optional[str] = None   # 覆盖默认 provider（如 "n8n"）
+
+
+class PipelineRunRequest(BaseModel):
+    """一键流水线请求：url → 抓取 → 文案 → 图片 → 成品。"""
+    url: str
+    options: Optional[GenerateOptions] = None
+    provider: Optional[str] = None

@@ -13,11 +13,12 @@ class N8nProvider(LLMProvider):
     name = "n8n"
 
     def __init__(self) -> None:
-        if not config.N8N_WEBHOOK_URL:
+        url = config.N8N_REWRITE_WEBHOOK_URL or config.N8N_WEBHOOK_URL
+        if not url:
             raise RuntimeError(
-                "未配置 N8N_WEBHOOK_URL：请在 .env 填入 n8n 工作流的 Production webhook URL。"
+                "未配置 N8N_REWRITE_WEBHOOK_URL / N8N_WEBHOOK_URL：请在 .env 填入 n8n 文案工作流的 Production webhook URL。"
             )
-        self.url = config.N8N_WEBHOOK_URL
+        self.url = url
         self.timeout = config.N8N_TIMEOUT
 
     def generate(

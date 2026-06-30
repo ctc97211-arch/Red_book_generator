@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GeneratedPost",
+  "description": "仿写生成的新帖子。与 backend/models.py 的 GeneratedPost 一一对应。",
+  "type": "object",
+  "required": ["title", "body", "tags"],
+  "additionalProperties": false,
+  "properties": {
+    "platform": {
+      "type": "string",
+      "enum": ["xiaohongshu", "douyin", "kuaishou", "unknown"]
+    },
+    "title": {
+      "type": "string",
+      "description": "有吸引力的大标题：含钩子与 1-2 个 emoji，建议 ≤ 20 字"
+    },
+    "body": {
+      "type": "string",
+      "description": "风格类似的正文：分段、自然 emoji、痛点-干货/种草-互动引导。换行用 \\n"
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 6,
+      "description": "话题标签（不含 # 号），8-15 个"
+    },
+    "cover_suggestion": {
+      "type": "string",
+      "description": "封面 / 首图建议（构图、文字、色调）"
+    },
+    "image_prompts": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "配图生成提示词，可直接用于 AI 绘图"
+    },
+    "style_notes": {
+      "type": "string",
+      "description": "风格说明：模仿了原帖的哪些点、做了哪些原创化改动"
+    },
+    "alt_titles": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "2-3 个备选大标题，供挑选"
+    }
+  }
+}

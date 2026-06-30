@@ -2,9 +2,17 @@
 
 const $ = (sel) => document.querySelector(sel);
 
-const state = { extracted: null, generated: null };
+const state = {
+  jobId: null,
+  artifact: null,
+  visualPercents: { extract: 0, rewrite: 0, images: 0 },
+  serverStages: [],
+  progressTimer: null,
+};
 
-const PLATFORM_CN = { xiaohongshu: "小红书", douyin: "抖音", kuaishou: "快手", unknown: "未识别" };
+const STAGE_IDS = ["extract", "rewrite", "images"];
+const PROVIDER_CN = { n8n: "n8n 工作流", deepseek: "DeepSeek", claude: "Claude", mock: "本地模板(mock)" };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function toast(msg, type = "info") {
   const t = document.createElement("div");
@@ -28,73 +36,22 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
-function tagsFromInput(str) {
-  return (str || "")
-    .split(/[,，、#\n]/)
-    .map((s) => s.trim().replace(/^#/, ""))
-    .filter(Boolean);
-}
-
-function setBusy(sel, busy) {
-  const b = $(sel);
-  if (b) { b.disabled = busy; b.classList.toggle("busy", busy); }
-}
-
 function escapeHtml(s) {
   return (s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/"/g, "&quot;");
 }
 
 async function loadHealth() {
   try {
     const h = await api("/api/health");
-    $("#providerBadge").textContent = "LLM: " + h.llm_provider;
+    const pipeline = h.pipeline || {};
+    const img = pipeline.image_workflow ? "图片API: 已接入" : "图片API: 待接入";
+    $("#providerBadge").textContent = `LLM: ${h.llm_provider} · TikHub: ${pipeline.tikhub_enabled ? "on" : "off"} · ${img}`;
   } catch (_) {
     $("#providerBadge").textContent = "LLM: ?";
-  }
-}
-
-function fillFields(data) {
-  $("#platform").value = data.platform || "xiaohongshu";
-  $("#title").value = data.title || "";
-  $("#body").value = data.body || "";
-  $("#tags").value = (data.tags || []).join("、");
-  renderSourceMeta(data);
-}
-
-function renderSourceMeta(data) {
-  const m = data.metrics || {};
-  const bits = [];
-  if (m.likes != null) bits.push(`👍 ${m.likes}`);
-  if (m.collects != null) bits.push(`⭐ ${m.collects}`);
-  if (m.comments != null) bits.push(`💬 ${m.comments}`);
-  if (data.images && data.images.length) bits.push(`🖼️ ${data.images.length} 图`);
-  if (data.author && data.author.name) bits.push(`✍️ ${data.author.name}`);
-  bits.push(`平台：${PLATFORM_CN[data.platform] || data.platform || "—"}`);
-  $("#sourceMeta").textContent = bits.join("    ");
-}
-
-async function doExtract() {
-  const url = $("#url").value.trim();
-  if (!url) { toast("请先粘贴链接，或直接在下方手动填写内容", "warn"); return; }
-  setBusy("#extractBtn", true);
-  $("#manualHint").textContent = "";
-  try {
-    const data = await api("/api/extract", { method: "POST", body: JSON.stringify({ url }) });
-    state.extracted = data;
-    $("#platform").value = data.platform || "unknown";
-    if (data.needs_manual) {
-      const note = (data.raw && data.raw.note) || "该平台暂不支持自动抓取";
-      $("#manualHint").textContent = "⚠️ 未能自动抓取：" + note + " 请手动粘贴正文后再生成。";
-      toast("转为手动粘贴模式", "warn");
-      $("#title").focus();
-    } else {
-      fillFields(data);
-      toast("抓取成功，可微调后生成", "success");
-    }
-  } catch (e) {
-    toast("抓取失败：" + e.message, "error");
-  } finally {
-    setBusy("#extractBtn", false);
   }
 }
 
@@ -102,11 +59,8 @@ async function fillSample() {
   setBusy("#sampleBtn", true);
   try {
     const data = await api("/api/sample");
-    state.extracted = data;
     $("#url").value = data.source_url || "";
-    $("#manualHint").textContent = "";
-    fillFields(data);
-    toast("已填充样例，点「生成仿写」试试", "success");
+    toast("已填入样例链接，可以直接开始生成", "success");
   } catch (e) {
     toast("加载样例失败：" + e.message, "error");
   } finally {
@@ -114,118 +68,195 @@ async function fillSample() {
   }
 }
 
-function currentExtracted() {
-  const base = state.extracted || {};
-  return {
-    ...base,
-    platform: $("#platform").value,
-    title: $("#title").value.trim(),
-    body: $("#body").value.trim(),
-    tags: tagsFromInput($("#tags").value),
-    needs_manual: false,
-  };
+function setBusy(sel, busy) {
+  const b = $(sel);
+  if (b) { b.disabled = busy; b.classList.toggle("busy", busy); }
 }
 
-const PROVIDER_CN = { n8n: "n8n 工作流", deepseek: "DeepSeek", claude: "Claude", mock: "本地模板(mock)" };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function resetWorkflow() {
+  state.artifact = null;
+  state.visualPercents = { extract: 0, rewrite: 0, images: 0 };
+  state.serverStages = [];
+  $("#resultPanel").hidden = true;
+  $("#emptyHint").hidden = true;
+  $("#workflowMessage").textContent = "流水线启动中…";
+  $("#overallPercent").textContent = "0%";
+  STAGE_IDS.forEach((id) => {
+    const card = stageCard(id);
+    card.className = "workflow-card";
+    card.querySelector(".workflow-pct").textContent = "0%";
+    card.querySelector(".prog-fill").style.width = "0%";
+    card.querySelector(".workflow-msg").textContent = card.dataset.stage === "extract"
+      ? "等待链接进入抓取工作流"
+      : card.dataset.stage === "rewrite"
+        ? "等待 DeepSeek 文案工作流"
+        : "等待图片生成接口";
+    card.querySelector(".workflow-output").textContent = "待开始";
+  });
+}
 
 async function doGenerate() {
-  const ex = currentExtracted();
-  if (!ex.title && !ex.body) { toast("请先填写标题或正文", "warn"); return; }
+  const url = $("#url").value.trim();
+  if (!url) { toast("请先粘贴链接", "warn"); return; }
   const options = { tone: $("#tone").value || null, length: $("#length").value || null };
+  resetWorkflow();
   setBusy("#generateBtn", true);
-  showProgress(true);
+  startProgressTicker();
   try {
-    const { jobId } = await api("/api/run", {
+    const { jobId } = await api("/api/pipeline/run", {
       method: "POST",
-      body: JSON.stringify({ extracted: ex, options }),
+      body: JSON.stringify({ url, options }),
     });
-    await pollJob(jobId);
+    state.jobId = jobId;
+    await pollPipeline(jobId);
   } catch (e) {
+    stopProgressTicker();
     toast("生成失败：" + e.message, "error");
-    showProgress(false);
+    $("#workflowMessage").textContent = e.message;
   } finally {
     setBusy("#generateBtn", false);
   }
 }
 
-async function pollJob(jobId) {
+async function pollPipeline(jobId) {
   for (;;) {
-    const job = await api("/api/jobs/" + jobId);
-    updateProgress(job);
+    const job = await api("/api/pipeline/jobs/" + jobId);
+    renderJob(job);
     if (job.status === "done") {
-      state.generated = job.result;
-      renderResult(job.result, job);
-      showProgress(false);
-      toast("生成完成 🎉", "success");
+      stopProgressTicker();
+      state.artifact = job.artifact;
+      renderFinal(job.artifact);
+      toast("图文成品已生成", "success");
       $("#resultPanel").scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     if (job.status === "error") {
-      showProgress(false);
+      stopProgressTicker();
       toast("生成失败：" + (job.message || "未知错误"), "error");
       return;
     }
-    await sleep(700);
+    await sleep(850);
   }
 }
 
-function showProgress(on) {
-  $("#progressPanel").hidden = !on;
-  if (on) {
-    $("#emptyHint").hidden = true;
-    $("#resultPanel").hidden = true;
-    $("#progFill").style.width = "0%";
-    $("#progFill").classList.remove("done");
-    $("#progPercent").textContent = "0%";
-    $("#progStage").textContent = "准备中…";
-    $("#progMsg").textContent = "";
-    $("#progProvider").textContent = "";
+function startProgressTicker() {
+  stopProgressTicker();
+  state.progressTimer = setInterval(() => {
+    state.serverStages.forEach((stage) => {
+      if (stage.status !== "running") return;
+      const current = state.visualPercents[stage.id] || 0;
+      const serverPct = stage.percent || 0;
+      const ceiling = Math.min(96, Math.max(serverPct + 8, current + 1));
+      state.visualPercents[stage.id] = Math.min(ceiling, current + 1 + Math.floor(Math.random() * 3));
+    });
+    state.serverStages.forEach(renderStage);
+  }, 520);
+}
+
+function stopProgressTicker() {
+  if (state.progressTimer) clearInterval(state.progressTimer);
+  state.progressTimer = null;
+}
+
+function renderJob(job) {
+  state.serverStages = job.stages || [];
+  $("#workflowMessage").textContent = job.message || "处理中…";
+  $("#overallPercent").textContent = `${job.percent || 0}%`;
+  state.serverStages.forEach((stage) => {
+    const serverPct = stage.status === "done" ? 100 : (stage.percent || 0);
+    state.visualPercents[stage.id] = Math.max(state.visualPercents[stage.id] || 0, serverPct);
+    renderStage(stage);
+  });
+}
+
+function renderStage(stage) {
+  const card = stageCard(stage.id);
+  if (!card) return;
+  const pct = Math.min(100, state.visualPercents[stage.id] || stage.percent || 0);
+  card.className = `workflow-card ${stage.status}`;
+  card.querySelector(".workflow-pct").textContent = `${pct}%`;
+  card.querySelector(".prog-fill").style.width = `${pct}%`;
+  card.querySelector(".prog-fill").classList.toggle("done", stage.status === "done");
+  card.querySelector(".workflow-msg").textContent = stage.message || "";
+  card.querySelector(".workflow-output").innerHTML = renderStageOutput(stage);
+}
+
+function renderStageOutput(stage) {
+  const output = stage.output || {};
+  if (!stage.output) return stage.status === "pending" ? "待开始" : "工作流运行中…";
+  if (stage.id === "extract") {
+    return `
+      <strong>${escapeHtml(output.title || "已抓取原帖")}</strong>
+      <span>${escapeHtml(output.platform || "unknown")} · ${output.images_count || 0} 图 · ${escapeHtml(output.author || "未知作者")}</span>
+      <span>${escapeHtml((output.tags || []).map((t) => "#" + t).join(" "))}</span>
+    `;
   }
+  if (stage.id === "rewrite") {
+    return `
+      <strong>${escapeHtml(output.title || "文案已生成")}</strong>
+      <span>${escapeHtml((output.body || "").slice(0, 68))}</span>
+      <span>${escapeHtml((output.tags || []).map((t) => "#" + t).join(" "))}</span>
+    `;
+  }
+  return `
+    <strong>${output.count || 0} 张图片位</strong>
+    <span>${output.api_ready ? "图片 API 已接入" : "图片 API 待接入"}</span>
+    ${output.error ? `<span class="warn-text">${escapeHtml(output.error)}</span>` : ""}
+  `;
 }
 
-function updateProgress(job) {
-  const pct = job.percent || 0;
-  $("#progStage").textContent = job.stage || "处理中…";
-  $("#progMsg").textContent = job.message || "";
-  $("#progFill").style.width = pct + "%";
-  $("#progFill").classList.toggle("done", pct >= 100);
-  $("#progPercent").textContent = pct + "%";
-  $("#progProvider").textContent = job.provider ? "引擎：" + (PROVIDER_CN[job.provider] || job.provider) : "";
-}
-
-function renderResult(gp, job) {
+function renderFinal(artifact) {
+  if (!artifact) return;
   $("#emptyHint").hidden = true;
   $("#resultPanel").hidden = false;
-  const note = $("#rProvider");
-  if (job && job.fallback) {
-    note.textContent = "⚠️ " + job.fallback;
-    note.className = "prov-note fallback";
-  } else if (job && job.provider) {
-    note.textContent = "本次由 " + (PROVIDER_CN[job.provider] || job.provider) + " 生成";
-    note.className = "prov-note";
-  } else {
-    note.textContent = "";
-    note.className = "prov-note";
-  }
-  $("#rCover").textContent = gp.cover_suggestion || "—";
-  $("#rTitle").textContent = gp.title || "";
-  $("#rBody").textContent = gp.body || "";
-  $("#rTags").innerHTML = (gp.tags || []).map((t) => `<span class="chip">#${escapeHtml(t)}</span>`).join("");
-  $("#rAlt").innerHTML = (gp.alt_titles || []).map((t) => `<li>${escapeHtml(t)}</li>`).join("") || "<li>—</li>";
-  $("#rPrompts").innerHTML = (gp.image_prompts || []).map((t) => `<li>${escapeHtml(t)}</li>`).join("") || "<li>—</li>";
-  $("#rNotes").textContent = gp.style_notes || "—";
+
+  const copy = artifact.copy || {};
+  const provider = artifact.provider ? (PROVIDER_CN[artifact.provider] || artifact.provider) : "";
+  $("#rProvider").textContent = artifact.fallback || (provider ? `文案由 ${provider} 生成` : "");
+  $("#rProvider").className = artifact.fallback ? "prov-note fallback" : "prov-note";
+  $("#rTitle").textContent = copy.title || "";
+  $("#rBody").textContent = copy.body || "";
+  $("#rTags").innerHTML = (copy.tags || []).map((t) => `<span class="chip">#${escapeHtml(t)}</span>`).join("");
+  $("#imageCarousel").innerHTML = renderImages(artifact.images || []);
+  $("#imageRequest").textContent = JSON.stringify(artifact.image_request || {}, null, 2);
+}
+
+function renderImages(images) {
+  return (images || []).map((img, idx) => {
+    const hasUrl = Boolean(img.url);
+    return `
+      <article class="image-slide">
+        <div class="generated-image ${hasUrl ? "" : "pending"}">
+          ${hasUrl ? `<img src="${escapeAttr(img.url)}" alt="${escapeAttr(img.caption || "生成图片")}" />` : `<div class="pending-image-label">等待图片API</div>`}
+        </div>
+        <div class="image-meta">
+          <strong>${escapeHtml(img.caption || `图 ${idx + 1}`)}</strong>
+          <p>${escapeHtml(img.prompt || "")}</p>
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+function stageCard(id) {
+  return document.querySelector(`[data-stage="${id}"]`);
+}
+
+function currentCopy() {
+  return (state.artifact && state.artifact.copy) || {};
 }
 
 function currentTags() {
-  return (state.generated && state.generated.tags) || [];
+  return currentCopy().tags || [];
 }
 
 function fullText() {
-  const title = $("#rTitle").innerText.trim();
-  const body = $("#rBody").innerText.trim();
-  const tags = currentTags().map((t) => "#" + t).join(" ");
-  return `${title}\n\n${body}\n\n${tags}`.trim();
+  return state.artifact ? state.artifact.final_text : "";
+}
+
+function imagePromptsText() {
+  const images = (state.artifact && state.artifact.images) || [];
+  return images.map((img, i) => `图 ${i + 1}\n${img.prompt || ""}`).join("\n\n");
 }
 
 async function copyText(text) {
@@ -234,19 +265,28 @@ async function copyText(text) {
     await navigator.clipboard.writeText(text);
     toast("已复制到剪贴板", "success");
   } catch (_) {
-    toast("复制失败，请手动选择文本", "error");
+    const helper = document.createElement("textarea");
+    helper.value = text;
+    helper.setAttribute("readonly", "");
+    helper.style.position = "fixed";
+    helper.style.left = "-9999px";
+    document.body.appendChild(helper);
+    helper.select();
+    const ok = document.execCommand("copy");
+    helper.remove();
+    toast(ok ? "已复制到剪贴板" : "复制失败，请手动选择文本", ok ? "success" : "error");
   }
 }
 
 function bind() {
-  $("#extractBtn").addEventListener("click", doExtract);
   $("#sampleBtn").addEventListener("click", fillSample);
   $("#generateBtn").addEventListener("click", doGenerate);
-  $("#copyTitle").addEventListener("click", () => copyText($("#rTitle").innerText.trim()));
-  $("#copyBody").addEventListener("click", () => copyText($("#rBody").innerText.trim()));
+  $("#copyTitle").addEventListener("click", () => copyText(currentCopy().title || ""));
+  $("#copyBody").addEventListener("click", () => copyText(currentCopy().body || ""));
   $("#copyTags").addEventListener("click", () => copyText(currentTags().map((t) => "#" + t).join(" ")));
   $("#copyAll").addEventListener("click", () => copyText(fullText()));
-  $("#url").addEventListener("keydown", (e) => { if (e.key === "Enter") doExtract(); });
+  $("#copyPrompts").addEventListener("click", () => copyText(imagePromptsText()));
+  $("#url").addEventListener("keydown", (e) => { if (e.key === "Enter") doGenerate(); });
 }
 
 loadHealth();

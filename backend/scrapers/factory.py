@@ -1,7 +1,10 @@
 """按链接域名识别平台、获取对应抓取器。"""
 from typing import Optional
 
+from backend import config
 from backend.scrapers.base import Scraper
+
+_TIKHUB_PLATFORMS = {"xiaohongshu", "douyin", "kuaishou"}
 
 
 def detect_platform(url: str) -> str:
@@ -16,6 +19,10 @@ def detect_platform(url: str) -> str:
 
 
 def get_scraper(platform: str) -> Optional[Scraper]:
+    # 配了 TikHub Key → 三平台统一改走 TikHub 稳定抓取（本地 best-effort 作为代码兜底保留）。
+    if config.TIKHUB_API_KEY and platform in _TIKHUB_PLATFORMS:
+        from backend.scrapers.tikhub import TikHubScraper
+        return TikHubScraper(platform)
     if platform == "xiaohongshu":
         from backend.scrapers.xiaohongshu import XiaohongshuScraper
         return XiaohongshuScraper()

@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ExtractedPost",
+  "description": "归一化的社媒帖子抽取结果（小红书/抖音/快手）。与 backend/models.py 的 ExtractedPost 一一对应。",
+  "type": "object",
+  "required": ["platform", "title", "body"],
+  "additionalProperties": true,
+  "properties": {
+    "platform": {
+      "type": "string",
+      "enum": ["xiaohongshu", "douyin", "kuaishou", "unknown"],
+      "description": "来源平台"
+    },
+    "source_url": { "type": "string", "description": "原始链接" },
+    "title": { "type": "string", "description": "原帖标题（视频可为空，用首句代替）" },
+    "body": { "type": "string", "description": "原帖正文 / 视频文案 / 口播文字" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "原帖话题标签（不含 # 号）"
+    },
+    "author": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "id": { "type": "string" }
+      }
+    },
+    "images": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "图片 URL 列表"
+    },
+    "video": {
+      "type": "object",
+      "properties": {
+        "cover": { "type": "string", "description": "封面图 URL" },
+        "duration": { "type": "number", "description": "时长（秒）" },
+        "transcript": { "type": "string", "description": "视频口播 / 字幕文字（如有）" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "description": "互动数据",
+      "properties": {
+        "likes": { "type": "integer" },
+        "collects": { "type": "integer" },
+        "comments": { "type": "integer" },
+        "shares": { "type": "integer" }
+      }
+    },
+    "raw": { "type": "object", "description": "平台特有的原始字段（备查）" },
+    "fetched_at": { "type": "string", "description": "抓取时间 ISO8601" },
+    "needs_manual": {
+      "type": "boolean",
+      "description": "抓取失败、需用户手动粘贴正文时为 true"
+    }
+  }
+}

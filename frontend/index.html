@@ -12,53 +12,25 @@
       <span class="logo">✨</span>
       <div>
         <h1>帖子仿写生成器</h1>
-        <p class="sub">粘贴链接 → 抓取内容 → 大模型仿写出一条「相似但原创」的新帖</p>
+        <p class="sub">粘贴链接 → 信息抓取 → 文案替换 → 图片生成 → 图文成品</p>
       </div>
     </div>
     <span id="providerBadge" class="badge">LLM: …</span>
   </header>
 
   <main class="layout">
-    <!-- 左：输入 + 抽取信息（可编辑） -->
+    <!-- 左：一键输入 -->
     <section class="col">
       <div class="card">
-        <div class="card-h"><span class="step">1</span> 粘贴链接 / 抓取</div>
+        <div class="card-h"><span class="step">1</span> 粘贴链接 · 一键生成</div>
         <div class="row">
           <input id="url" type="text" placeholder="粘贴 小红书 / 抖音 / 快手 帖子或视频链接…" />
-          <button id="extractBtn" class="btn primary">抓取</button>
+          <button id="generateBtn" class="btn primary">开始生成</button>
         </div>
         <div class="row gap">
-          <button id="sampleBtn" class="btn ghost">填充样例</button>
-          <span class="hint">反爬较强时会自动转「手动粘贴」，整条流程仍可跑通。</span>
+          <button id="sampleBtn" class="btn ghost">使用样例链接</button>
+          <span class="hint">系统会自动完成抓取、文案替换、图片生成请求和成品整合。</span>
         </div>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><span class="step">2</span> 抽取到的信息 <small>（可手动编辑后再生成）</small></div>
-        <div id="manualHint" class="manual-hint"></div>
-        <label class="field">
-          <span>平台</span>
-          <select id="platform">
-            <option value="xiaohongshu">小红书</option>
-            <option value="douyin">抖音</option>
-            <option value="kuaishou">快手</option>
-            <option value="unknown">未识别</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>原帖标题</span>
-          <input id="title" type="text" placeholder="原帖标题（视频可留空）" />
-        </label>
-        <label class="field">
-          <span>原帖正文 / 文案</span>
-          <textarea id="body" rows="7" placeholder="把帖子正文 / 视频口播文案粘贴到这里…"></textarea>
-        </label>
-        <label class="field">
-          <span>话题标签</span>
-          <input id="tags" type="text" placeholder="用「、」或「,」分隔，如：通勤包、打工人、好物推荐" />
-        </label>
-        <div id="sourceMeta" class="source-meta"></div>
-
         <div class="options">
           <label class="field inline">
             <span>语气</span>
@@ -79,55 +51,81 @@
               <option value="long">长</option>
             </select>
           </label>
-          <button id="generateBtn" class="btn primary grow">✨ 生成仿写</button>
         </div>
+      </div>
+
+      <div class="card workflow-note">
+        <div class="card-h"><span class="step">2</span> 三段工作流</div>
+        <div class="flow-mini">
+          <span>信息抓取</span>
+          <span>文案替换</span>
+          <span>图片生成</span>
+        </div>
+        <p class="hint">文案继续用 DeepSeek；图片阶段已预留 n8n / 图片模型 API，接上后会直接返回图片 URL。</p>
       </div>
     </section>
 
-    <!-- 右：仿写结果（帖子卡片预览） -->
+    <!-- 右：流水线进度 + 成品 -->
     <section class="col">
-      <div id="progressPanel" class="card" hidden>
-        <div class="card-h"><span class="dot-step">●</span> 生成进度</div>
-        <div class="prog-stage" id="progStage">准备中…</div>
-        <div class="prog-msg" id="progMsg"></div>
-        <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
-        <div class="prog-foot"><span id="progPercent">0%</span><span id="progProvider"></span></div>
+      <div id="workflowPanel" class="card workflow-panel">
+        <div class="card-h"><span class="dot-step">●</span> 工作流进度 <small id="overallPercent">0%</small></div>
+        <div id="workflowMessage" class="prog-msg">粘贴链接后开始生成。</div>
+        <div class="workflow-steps" id="workflowSteps">
+          <article class="workflow-card" data-stage="extract">
+            <div class="workflow-card-h">
+              <strong>信息抓取</strong>
+              <span class="workflow-pct">0%</span>
+            </div>
+            <div class="prog-track"><div class="prog-fill"></div></div>
+            <p class="workflow-msg">等待链接进入抓取工作流</p>
+            <div class="workflow-output">待开始</div>
+          </article>
+          <article class="workflow-card" data-stage="rewrite">
+            <div class="workflow-card-h">
+              <strong>文案替换</strong>
+              <span class="workflow-pct">0%</span>
+            </div>
+            <div class="prog-track"><div class="prog-fill"></div></div>
+            <p class="workflow-msg">等待 DeepSeek 文案工作流</p>
+            <div class="workflow-output">待开始</div>
+          </article>
+          <article class="workflow-card" data-stage="images">
+            <div class="workflow-card-h">
+              <strong>图片生成</strong>
+              <span class="workflow-pct">0%</span>
+            </div>
+            <div class="prog-track"><div class="prog-fill"></div></div>
+            <p class="workflow-msg">等待图片生成接口</p>
+            <div class="workflow-output">待开始</div>
+          </article>
+        </div>
       </div>
 
-      <div id="resultPanel" class="card preview" hidden>
-        <div class="card-h"><span class="step">3</span> 仿写结果 · 帖子预览</div>
+      <div id="resultPanel" class="card final-card" hidden>
+        <div class="card-h"><span class="step">3</span> 最终成品 · 滚动图片 + 文案</div>
         <div id="rProvider" class="prov-note"></div>
-        <div class="post-card">
-          <div class="cover"><span class="cover-label">封面建议</span><p id="rCover"></p></div>
-          <h2 id="rTitle" class="post-title" contenteditable="true" spellcheck="false"></h2>
-          <div id="rBody" class="post-body" contenteditable="true" spellcheck="false"></div>
-          <div id="rTags" class="tags"></div>
-        </div>
+        <div id="imageCarousel" class="image-carousel" aria-label="生成图片轮播"></div>
+        <h2 id="rTitle" class="final-title"></h2>
+        <div id="rBody" class="final-body"></div>
+        <div id="rTags" class="tags"></div>
 
         <div class="copybar">
           <button id="copyTitle" class="btn mini">复制标题</button>
           <button id="copyBody" class="btn mini">复制正文</button>
           <button id="copyTags" class="btn mini">复制标签</button>
           <button id="copyAll" class="btn mini solid">复制全文</button>
+          <button id="copyPrompts" class="btn mini">复制图片提示词</button>
         </div>
 
         <details class="extra" open>
-          <summary>备选大标题</summary>
-          <ul id="rAlt"></ul>
-        </details>
-        <details class="extra">
-          <summary>配图提示词（可用于 AI 绘图）</summary>
-          <ul id="rPrompts"></ul>
-        </details>
-        <details class="extra">
-          <summary>风格说明</summary>
-          <p id="rNotes" class="notes"></p>
+          <summary>图片生成接口请求</summary>
+          <pre id="imageRequest" class="api-box"></pre>
         </details>
       </div>
 
       <div id="emptyHint" class="card empty">
-        <p>👈 左侧抓取或填充样例后，点「生成仿写」</p>
-        <p class="muted">结果会以小红书风格的帖子卡片显示在这里，标题/正文可直接编辑再复制。</p>
+        <p>左侧粘贴链接后点「开始生成」</p>
+        <p class="muted">右侧会展示三段工作流进度，完成后输出 2-4 张图片位和最终文案。</p>
       </div>
     </section>
   </main>

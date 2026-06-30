@@ -1,0 +1,12 @@
+{
+  "platform": "xiaohongshu",
+  "source_url": "https://www.xiaohongshu.com/explore/sample123",
+  "title": "出租屋改造｜花了300块住进ins风",
+  "body": "签了个毛坯感十足的出租屋，房东不让动硬装，于是我用软装硬生生改出了氛围感😭\n\n分享几个低成本又出片的小物，租房党闭眼抄👇\n📌 暖光氛围灯：一开就有家的感觉\n📌 桌布+小托盘：随手一拍就高级\n📌 香薰：进门那一下幸福感直接拉满\n\n搬家还能全带走，性价比真的绝！",
+  "tags": ["出租屋改造", "租房", "好物推荐", "ins风", "省钱"],
+  "author": { "name": "小鹿同学" },
+  "images": ["https://example/a.jpg", "https://example/b.jpg"],
+  "metrics": { "likes": 23000, "collects": 15000, "comments": 540, "shares": 410 },
+  "fetched_at": "2026-06-30T12:00:00+08:00",
+  "needs_manual": false
+}

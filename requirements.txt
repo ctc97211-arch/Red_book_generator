@@ -1,0 +1,12 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pydantic>=2.5
+python-dotenv>=1.0
+httpx>=0.27
+openai>=1.30
+
+# 可选：使用 Claude 提供方时启用
+# anthropic>=0.40
+
+# Phase B：真实抓取（小红书/抖音/快手登录态）时再启用
+# playwright>=1.44

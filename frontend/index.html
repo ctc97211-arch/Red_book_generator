@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>帖子仿写生成器 · 小红书/抖音/快手</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">✨</span>
+      <div>
+        <h1>帖子仿写生成器</h1>
+        <p class="sub">粘贴链接 → 抓取内容 → 大模型仿写出一条「相似但原创」的新帖</p>
+      </div>
+    </div>
+    <span id="providerBadge" class="badge">LLM: …</span>
+  </header>
+
+  <main class="layout">
+    <!-- 左：输入 + 抽取信息（可编辑） -->
+    <section class="col">
+      <div class="card">
+        <div class="card-h"><span class="step">1</span> 粘贴链接 / 抓取</div>
+        <div class="row">
+          <input id="url" type="text" placeholder="粘贴 小红书 / 抖音 / 快手 帖子或视频链接…" />
+          <button id="extractBtn" class="btn primary">抓取</button>
+        </div>
+        <div class="row gap">
+          <button id="sampleBtn" class="btn ghost">填充样例</button>
+          <span class="hint">反爬较强时会自动转「手动粘贴」，整条流程仍可跑通。</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><span class="step">2</span> 抽取到的信息 <small>（可手动编辑后再生成）</small></div>
+        <div id="manualHint" class="manual-hint"></div>
+        <label class="field">
+          <span>平台</span>
+          <select id="platform">
+            <option value="xiaohongshu">小红书</option>
+            <option value="douyin">抖音</option>
+            <option value="kuaishou">快手</option>
+            <option value="unknown">未识别</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>原帖标题</span>
+          <input id="title" type="text" placeholder="原帖标题（视频可留空）" />
+        </label>
+        <label class="field">
+          <span>原帖正文 / 文案</span>
+          <textarea id="body" rows="7" placeholder="把帖子正文 / 视频口播文案粘贴到这里…"></textarea>
+        </label>
+        <label class="field">
+          <span>话题标签</span>
+          <input id="tags" type="text" placeholder="用「、」或「,」分隔，如：通勤包、打工人、好物推荐" />
+        </label>
+        <div id="sourceMeta" class="source-meta"></div>
+
+        <div class="options">
+          <label class="field inline">
+            <span>语气</span>
+            <select id="tone">
+              <option value="">默认</option>
+              <option value="真诚种草">真诚种草</option>
+              <option value="专业测评">专业测评</option>
+              <option value="轻松搞笑">轻松搞笑</option>
+              <option value="情绪共鸣">情绪共鸣</option>
+            </select>
+          </label>
+          <label class="field inline">
+            <span>篇幅</span>
+            <select id="length">
+              <option value="">默认</option>
+              <option value="short">短</option>
+              <option value="medium">中</option>
+              <option value="long">长</option>
+            </select>
+          </label>
+          <button id="generateBtn" class="btn primary grow">✨ 生成仿写</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右：仿写结果（帖子卡片预览） -->
+    <section class="col">
+      <div id="progressPanel" class="card" hidden>
+        <div class="card-h"><span class="dot-step">●</span> 生成进度</div>
+        <div class="prog-stage" id="progStage">准备中…</div>
+        <div class="prog-msg" id="progMsg"></div>
+        <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+        <div class="prog-foot"><span id="progPercent">0%</span><span id="progProvider"></span></div>
+      </div>
+
+      <div id="resultPanel" class="card preview" hidden>
+        <div class="card-h"><span class="step">3</span> 仿写结果 · 帖子预览</div>
+        <div id="rProvider" class="prov-note"></div>
+        <div class="post-card">
+          <div class="cover"><span class="cover-label">封面建议</span><p id="rCover"></p></div>
+          <h2 id="rTitle" class="post-title" contenteditable="true" spellcheck="false"></h2>
+          <div id="rBody" class="post-body" contenteditable="true" spellcheck="false"></div>
+          <div id="rTags" class="tags"></div>
+        </div>
+
+        <div class="copybar">
+          <button id="copyTitle" class="btn mini">复制标题</button>
+          <button id="copyBody" class="btn mini">复制正文</button>
+          <button id="copyTags" class="btn mini">复制标签</button>
+          <button id="copyAll" class="btn mini solid">复制全文</button>
+        </div>
+
+        <details class="extra" open>
+          <summary>备选大标题</summary>
+          <ul id="rAlt"></ul>
+        </details>
+        <details class="extra">
+          <summary>配图提示词（可用于 AI 绘图）</summary>
+          <ul id="rPrompts"></ul>
+        </details>
+        <details class="extra">
+          <summary>风格说明</summary>
+          <p id="rNotes" class="notes"></p>
+        </details>
+      </div>
+
+      <div id="emptyHint" class="card empty">
+        <p>👈 左侧抓取或填充样例后，点「生成仿写」</p>
+        <p class="muted">结果会以小红书风格的帖子卡片显示在这里，标题/正文可直接编辑再复制。</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    仅供个人 / 学习用途；请遵守各平台社区规范与 ToS，生成内容刻意做到「相似但不雷同、原创化」，请勿直接搬运他人作品。
+  </footer>
+
+  <div id="toasts" class="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

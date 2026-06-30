@@ -1,0 +1,9 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+.DS_Store
+
+# Claude Code 本地设置（每台机器各自独立，不跨设备同步）
+.claude/settings.local.json

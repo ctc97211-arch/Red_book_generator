@@ -456,8 +456,16 @@ def _rewrite_output(variants: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 def _image_output(variants: List[Dict[str, Any]]) -> Dict[str, Any]:
     errors = [v.get("image_error") for v in variants if v.get("image_error")]
+    image_items = [
+        img
+        for variant in variants
+        for img in (variant.get("images") or [])
+        if isinstance(img, dict)
+    ]
+    usable_count = sum(1 for img in image_items if img.get("url"))
     return {
-        "count": sum(len(v.get("images") or []) for v in variants),
+        "count": usable_count,
+        "placeholder_count": len(image_items) - usable_count,
         "variant_count": len(variants),
         "api_ready": any(v.get("image_api_ready") for v in variants),
         "error": "；".join(errors) if errors else None,
@@ -493,6 +501,7 @@ def _artifact(extracted: ExtractedPost, variants: List[Dict[str, Any]]) -> Dict[
         "image_request": primary.get("image_request"),
         "image_mode": primary.get("image_mode"),
         "image_api_ready": primary.get("image_api_ready"),
+        "image_error": primary.get("image_error"),
         "final_text": primary.get("final_text") or "",
         "variant_count": len(artifact_variants),
         "variants": artifact_variants,

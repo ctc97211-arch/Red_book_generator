@@ -115,9 +115,15 @@ def augment_with_video_analysis(
         )
 
     if not _any_video_enrichment_enabled():
+        enriched = _with_video_note(
+            enriched,
+            "检测到这是视频内容，但未配置可用的音频转写、Gemini 视频理解或 N8N 视频工作流，无法自动提取音频/画面信息。",
+            status="disabled",
+            status_key="video_transcription_status",
+        )
         return _with_video_note(
             enriched,
-            "检测到这是视频内容，但未配置 AUDIO_TRANSCRIPTION_API_URL/AUDIO_TRANSCRIPTION_API_KEY、GEMINI_API_KEY 或 N8N_VIDEO_WEBHOOK_URL，无法自动提取音频/画面信息。",
+            "检测到这是视频内容，但未配置视频理解 API，无法自动提取画面信息。",
             status="disabled",
         )
 
@@ -129,6 +135,8 @@ def augment_with_video_analysis(
                 platform=resolved_platform if resolved_platform != "unknown" else "video",
             )
             enriched = _merge_video_transcription(enriched, transcribed)
+        except audio_transcription_service.TranscriptionPendingError as exc:
+            enriched = _with_video_transcription_pending(enriched, exc, video_url)
         except Exception as exc:
             log.exception("audio transcription from scraper video url failed")
             enriched = _with_video_note(
@@ -137,6 +145,13 @@ def augment_with_video_analysis(
                 status="failed",
                 status_key="video_transcription_status",
             )
+    elif not _has_video_transcript(enriched):
+        enriched = _with_video_note(
+            enriched,
+            "未配置音频转写 API，未执行视频音频转文字。",
+            status="disabled",
+            status_key="video_transcription_status",
+        )
 
     if _video_analysis_enabled():
         try:
@@ -334,6 +349,28 @@ def _with_video_note(
     raw["note"] = f"{existing}；{note}" if existing and note not in existing else note
     raw[status_key] = status
     return extracted.model_copy(update={"raw": raw})
+
+
+def _with_video_transcription_pending(
+    extracted: ExtractedPost,
+    exc: audio_transcription_service.TranscriptionPendingError,
+    video_url: str,
+) -> ExtractedPost:
+    enriched = _with_video_note(
+        extracted,
+        f"视频音频转写任务仍在处理中（TaskId={exc.task_id}），完成后会自动写入口播文字。",
+        status="pending",
+        status_key="video_transcription_status",
+    )
+    raw = dict(enriched.raw or {})
+    raw.update(
+        {
+            "video_transcription_task_id": exc.task_id,
+            "video_transcription_task_status": exc.task_status,
+            "video_url": video_url,
+        }
+    )
+    return enriched.model_copy(update={"raw": raw, "needs_manual": False})
 
 
 def _resolve_platform(url: str, platform_hint: Optional[str]) -> str:

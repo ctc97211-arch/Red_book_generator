@@ -110,8 +110,8 @@ def _call_image_api(
     if config.IMAGE_GENERATION_API_KEY:
         headers["Authorization"] = f"Bearer {config.IMAGE_GENERATION_API_KEY}"
 
-    if _is_openai_image_endpoint(endpoint):
-        return _call_openai_image_api(endpoint, headers, prompts, display_prompts)
+    if _is_openai_compatible_image_endpoint(endpoint):
+        return _call_openai_compatible_image_api(endpoint, headers, prompts, display_prompts)
     if _is_ark_image_endpoint(endpoint):
         return _call_ark_seedream_image_api(endpoint, headers, prompts, display_prompts)
 
@@ -121,9 +121,14 @@ def _call_image_api(
     return _normalize_images(data, display_prompts)
 
 
-def _is_openai_image_endpoint(endpoint: str) -> bool:
+def _is_openai_compatible_image_endpoint(endpoint: str) -> bool:
     clean = endpoint.lower().rstrip("/")
-    return "api.openai.com" in clean and clean.endswith("/v1/images/generations")
+    return clean.endswith("/v1/images/generations")
+
+
+def _is_zexapi_image_endpoint(endpoint: str) -> bool:
+    clean = endpoint.lower().rstrip("/")
+    return "zexapi.com" in clean and clean.endswith("/v1/images/generations")
 
 
 def _is_ark_image_endpoint(endpoint: str) -> bool:
@@ -131,7 +136,7 @@ def _is_ark_image_endpoint(endpoint: str) -> bool:
     return "volces.com" in clean and clean.endswith("/api/v3/images/generations")
 
 
-def _call_openai_image_api(
+def _call_openai_compatible_image_api(
     endpoint: str,
     headers: Dict[str, str],
     prompts: List[str],
@@ -140,7 +145,9 @@ def _call_openai_image_api(
     import httpx
 
     if not config.IMAGE_GENERATION_API_KEY:
-        raise RuntimeError("缺少 IMAGE_GENERATION_API_KEY，无法调用 OpenAI 图片接口。")
+        raise RuntimeError("缺少 IMAGE_GENERATION_API_KEY，无法调用图片生成接口。")
+
+    is_zexapi = _is_zexapi_image_endpoint(endpoint)
 
     def request_one(idx: int, prompt: str) -> Dict[str, Any]:
         display_prompt = display_prompts[idx] if idx < len(display_prompts) else prompt
@@ -149,17 +156,17 @@ def _call_openai_image_api(
             "model": config.IMAGE_GENERATION_MODEL,
             "prompt": api_prompt,
             "size": config.IMAGE_GENERATION_SIZE,
-            "quality": config.IMAGE_GENERATION_QUALITY,
-            "n": 1,
         }
+        if not is_zexapi:
+            request_body["n"] = 1
+        if config.IMAGE_GENERATION_QUALITY:
+            request_body["quality"] = config.IMAGE_GENERATION_QUALITY
+
         resp = httpx.post(endpoint, json=request_body, headers=headers, timeout=config.IMAGE_GENERATION_TIMEOUT)
         _raise_for_status(resp)
         data = resp.json()
         item = ((data.get("data") or [{}])[0]) if isinstance(data, dict) else {}
-        b64_json = item.get("b64_json") if isinstance(item, dict) else None
-        url = item.get("url") if isinstance(item, dict) else None
-        if b64_json and not url:
-            url = f"data:image/png;base64,{b64_json}"
+        url = _image_url_from_item(item)
 
         return {
             "id": f"img-{idx + 1}",
@@ -170,7 +177,8 @@ def _call_openai_image_api(
             "meta": {
                 "model": config.IMAGE_GENERATION_MODEL,
                 "size": config.IMAGE_GENERATION_SIZE,
-                "quality": config.IMAGE_GENERATION_QUALITY,
+                "quality": config.IMAGE_GENERATION_QUALITY or None,
+                "provider": "zexapi-image2" if is_zexapi else "openai-compatible",
                 "usage": data.get("usage") if isinstance(data, dict) else None,
             },
         }

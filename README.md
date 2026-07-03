@@ -14,7 +14,7 @@
 - **裂变生成**：生成按钮改为「开始裂变」，可选择 1-10 次，同一份提取信息会多次调用模型得到多个版本。
 - **生成类型可选**：支持文案、小红书、视频号、公众号、抖音、B 站等类型，提示词会按类型调整结构。
 - **抓取可插拔**：抖音/B 站走 **TikHub**；公众号/视频号走 **极致了/大家啦**；小红书/快手保留 TikHub 优先和本地兜底。
-- **视频音频转写**：小红书等平台检测到视频并拿到可下载视频地址后，可用 ffmpeg 提取音频，再调用可配置的转写 API，把口播写入 `video.transcript` 和正文。
+- **视频音频转写**：小红书等平台检测到视频并拿到可下载视频地址后，可调用通义听悟离线转写，也保留 ffmpeg + 通用 ASR 的旧模式，把口播写入 `video.transcript` 和正文。
 - **LLM 可切换**：`n8n`（经工作流跑 DeepSeek，默认）/ `deepseek`（本地直连）/ `mock`（免 key 演示）/ `claude`（占位）。
 - **n8n 工作流 + 进度条**：生成交给 n8n webhook 工作流执行，前端以阶段式进度条显示「当前工作内容」；n8n 不可用自动回退本地。
 - **Skill 单一真源**：结构只定义一次，人和程序产出一致。
@@ -213,15 +213,31 @@ GEMINI_VIDEO_MODEL=gemini-3.5-flash
 
 > 普通平台分享页不一定是视频文件 URL；如果后端无法直接下载视频文件，仍需要平台解析器先拿到真实视频地址。
 
-### 方案 D：视频音频转写 —— 视频 URL → 音频 → 文字
+### 方案 D：视频音频转写 —— 视频 URL → 文字
 
-如果小红书/TikHub 抓取结果里包含 `video.url`，后端会检测这是视频笔记。配置音频转写后，流程是：
+如果小红书/TikHub 抓取结果里包含 `video.url`，后端会检测这是视频笔记。当前推荐使用通义听悟离线转写：
 
 ```
-平台帖子链接 → 抓取 ExtractedPost.video.url → 下载视频 → ffmpeg 抽取 audio.mp3 → 调用转写 API → 写入 video.transcript
+平台帖子链接 → 抓取 ExtractedPost.video.url → 通义听悟 CreateTask → GetTaskInfo 轮询 → 下载转写 JSON → 写入 video.transcript
 ```
 
-需要先安装 `ffmpeg`，或者在 `.env` 指定 `FFMPEG_BIN`：
+通义听悟模式不需要本机 `ffmpeg`，但要求 `video.url` 是阿里云服务能访问到的公网音视频地址：
+
+```bash
+AUDIO_TRANSCRIPTION_PROVIDER=aliyun_tingwu
+ALIYUN_TINGWU_ACCESS_KEY_ID=
+ALIYUN_TINGWU_ACCESS_KEY_SECRET=
+ALIYUN_TINGWU_APP_KEY=
+ALIYUN_TINGWU_ENDPOINT=tingwu.cn-beijing.aliyuncs.com
+ALIYUN_TINGWU_REGION_ID=cn-beijing
+ALIYUN_TINGWU_SOURCE_LANGUAGE=cn
+ALIYUN_TINGWU_OUTPUT_LEVEL=1
+ALIYUN_TINGWU_TASK_TIMEOUT=120
+```
+
+如果平台返回的视频地址带登录态、临时签名过期，或者只允许浏览器带特定 header 访问，通义听悟可能无法读取 `FileUrl`。这种情况需要先把视频或提取出的音频上传到 OSS，再把 OSS 的公网/签名 URL 传给通义听悟。
+
+也保留了旧的通用 multipart 转写模式。把 `AUDIO_TRANSCRIPTION_PROVIDER=generic` 后，流程会变成“下载视频 → `ffmpeg` 抽取 audio.mp3 → 调用你配置的转写 API”：
 
 ```bash
 AUDIO_TRANSCRIPTION_API_URL=
@@ -232,9 +248,6 @@ AUDIO_TRANSCRIPTION_LANGUAGE=zh
 AUDIO_TRANSCRIPTION_AUTO_EXTRACT=true
 FFMPEG_BIN=
 ```
-
-默认按 OpenAI-compatible multipart 方式请求转写接口：`file=<audio.mp3>`，以及可选的
-`model`、`language`、`response_format` 字段。你后面给具体 API Key 和接口地址后，只需要补 `.env` 并重启 FastAPI。
 
 如果未配置转写 API，后端不会伪造结果，会在 `ExtractedPost.raw.note` 和
 `video_transcription_status` 里明确标记“未配置”或具体失败原因。

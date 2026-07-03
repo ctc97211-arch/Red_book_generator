@@ -285,11 +285,14 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 .result-wrap[hidden] { display: none; }
 .prov-note { font-size: 12.5px; color: var(--sub); margin-bottom: 14px; }
 .prov-note.fallback { color: var(--gold); font-weight: 700; }
+.image-notice { margin: -4px 0 14px; padding: 9px 11px; border-radius: 8px; border: 1px solid rgba(255,154,61,.35); background: rgba(255,154,61,.08); color: #ffd166; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.image-notice[hidden] { display: none; }
 .variant-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
 .rcard { cursor: pointer; border-radius: 16px; overflow: hidden; background: var(--glass); border: 1px solid var(--line); animation: nfRise .45s ease-out both; transition: transform .15s, border-color .15s, box-shadow .15s; }
 .rcard:hover { transform: translateY(-3px); border-color: rgba(56,224,255,.4); box-shadow: 0 12px 30px rgba(0,6,22,.4); }
 .rcard-cover { height: 110px; position: relative; }
 .rcard-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rcard-image-state { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 16px); padding: 4px 7px; border-radius: 8px; background: rgba(3,8,20,.76); border: 1px solid rgba(255,154,61,.42); color: #ffd166; font-size: 10.5px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rcard-tag { position: absolute; bottom: 7px; left: 8px; font-size: 10.5px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.5); }
 .rcard-body { padding: 10px 11px 12px; }
 .rcard-title { font-size: 12px; font-weight: 700; color: var(--ink); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -313,6 +316,7 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 .phone-body { padding: 12px 13px 15px; }
 .phone-images { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 10px; }
 .phone-images img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; display: block; }
+.phone-image-empty { grid-column: 1 / -1; padding: 8px; border-radius: 8px; background: #fff6e2; color: #8a5a00; font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .phone-title { margin: 0; font-size: 13.5px; font-weight: 800; color: #1a1a1a; line-height: 1.4; }
 .phone-text { margin: 8px 0 0; font-size: 11px; line-height: 1.65; color: #4a4a4a; white-space: pre-wrap; }
 .phone-tags { margin-top: 9px; display: flex; flex-wrap: wrap; gap: 5px; }

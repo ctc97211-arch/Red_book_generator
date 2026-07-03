@@ -11,7 +11,7 @@ This is a social-post rewrite and content generation web app. The main workflow 
 3. User can edit the extracted title, body, tags, and image links in the UI.
 4. Backend sends the edited content through the rewrite pipeline.
 5. The app generates multiple rewritten post variants and image prompts.
-6. The image service calls a configured image generation API, currently Seedream through Volcengine Ark.
+6. The image service calls a configured image generation API, currently zexapi image2 through an OpenAI-compatible endpoint.
 
 The app is designed as a portfolio/resume project, so changes should be beginner-readable and easy to explain.
 
@@ -96,38 +96,34 @@ The project reads `.env` at backend startup. Restart the backend after changing 
 Current image API shape:
 
 ```env
-IMAGE_GENERATION_API_URL=https://ark.cn-beijing.volces.com/api/v3/images/generations
-IMAGE_GENERATION_API_KEY=ark-...
-IMAGE_GENERATION_MODEL=doubao-seedream-5-0-260128
-IMAGE_GENERATION_SIZE=2K
-IMAGE_GENERATION_TIMEOUT=120
+IMAGE_GENERATION_API_URL=https://zexapi.com/v1/images/generations
+IMAGE_GENERATION_API_KEY=sk-...
+IMAGE_GENERATION_MODEL=image2
+IMAGE_GENERATION_SIZE=1024x1792
+IMAGE_GENERATION_TIMEOUT=180
 ```
 
-`N8N_IMAGE_WEBHOOK_URL` takes priority over `IMAGE_GENERATION_API_URL`. If direct Seedream generation should be used, keep `N8N_IMAGE_WEBHOOK_URL` empty.
+`N8N_IMAGE_WEBHOOK_URL` takes priority over `IMAGE_GENERATION_API_URL`. If direct zexapi generation should be used, keep `N8N_IMAGE_WEBHOOK_URL` empty.
 
-## Seedream Notes
+## zexapi image2 Notes
 
-Seedream is called through Volcengine Ark's REST API:
+zexapi image2 is called through an OpenAI-compatible REST API:
 
 ```text
-POST https://ark.cn-beijing.volces.com/api/v3/images/generations
+POST https://zexapi.com/v1/images/generations
 ```
 
 The request body is built per prompt:
 
 ```json
 {
-  "model": "doubao-seedream-5-0-260128",
+  "model": "image2",
   "prompt": "...",
-  "sequential_image_generation": "disabled",
-  "response_format": "url",
-  "size": "2K",
-  "stream": false,
-  "watermark": true
+  "size": "1024x1792"
 }
 ```
 
-`backend/image_service.py` contains Seedream-specific logic. It also abstracts sensitive sports/person prompts into a fictional athlete prompt before calling Seedream, because prompts containing real athletes, teams, competitions, or copyrighted references may be rejected by the API.
+`backend/image_service.py` contains OpenAI-compatible `/v1/images/generations` logic. It also abstracts sensitive sports/person prompts into a fictional athlete prompt before calling the image API, because prompts containing real athletes, teams, competitions, or copyrighted references may be rejected by the API.
 
 ## Common Debugging
 
@@ -140,5 +136,4 @@ The request body is built per prompt:
 
 ## Current Design Constraint
 
-Generated copy may mention real events or public figures, but image prompts sent to Seedream should avoid real-person likeness, team logos, event marks, copyrighted characters, and recognizable brand marks.
-
+Generated copy may mention real events or public figures, but image prompts sent to the image API should avoid real-person likeness, team logos, event marks, copyrighted characters, and recognizable brand marks.

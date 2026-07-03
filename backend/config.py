@@ -32,13 +32,13 @@ N8N_REWRITE_WEBHOOK_URL = os.getenv("N8N_REWRITE_WEBHOOK_URL", N8N_WEBHOOK_URL)
 N8N_IMAGE_WEBHOOK_URL = os.getenv("N8N_IMAGE_WEBHOOK_URL", "")
 N8N_VIDEO_WEBHOOK_URL = os.getenv("N8N_VIDEO_WEBHOOK_URL", "")
 
-# 图片生成模型接口预留：POST JSON，返回 {images:[{url,prompt}]} 或 {images:["https://..."]}。
+# 图片生成模型接口：支持 OpenAI-compatible /v1/images/generations，也保留自定义 JSON webhook。
 IMAGE_GENERATION_API_URL = os.getenv("IMAGE_GENERATION_API_URL", "")
 IMAGE_GENERATION_API_KEY = os.getenv("IMAGE_GENERATION_API_KEY", "")
-IMAGE_GENERATION_MODEL = os.getenv("IMAGE_GENERATION_MODEL", "gpt-image-1")
-IMAGE_GENERATION_SIZE = os.getenv("IMAGE_GENERATION_SIZE", "1024x1536")
-IMAGE_GENERATION_QUALITY = os.getenv("IMAGE_GENERATION_QUALITY", "medium")
-IMAGE_GENERATION_TIMEOUT = float(os.getenv("IMAGE_GENERATION_TIMEOUT", "120"))
+IMAGE_GENERATION_MODEL = os.getenv("IMAGE_GENERATION_MODEL", "image2")
+IMAGE_GENERATION_SIZE = os.getenv("IMAGE_GENERATION_SIZE", "1024x1792")
+IMAGE_GENERATION_QUALITY = os.getenv("IMAGE_GENERATION_QUALITY", "")
+IMAGE_GENERATION_TIMEOUT = float(os.getenv("IMAGE_GENERATION_TIMEOUT", "180"))
 
 # Gemini 视频理解：直接分析可访问的视频 URL / YouTube URL，输出结构化抓取信息。
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -49,8 +49,11 @@ GEMINI_VIDEO_TIMEOUT = float(os.getenv("GEMINI_VIDEO_TIMEOUT", "180"))
 GEMINI_VIDEO_DEFAULT_MIME_TYPE = os.getenv("GEMINI_VIDEO_DEFAULT_MIME_TYPE", "video/mp4")
 GEMINI_VIDEO_AUTO_EXTRACT = os.getenv("GEMINI_VIDEO_AUTO_EXTRACT", "true").lower() in {"1", "true", "yes", "on"}
 GEMINI_VIDEO_MAX_MB = float(os.getenv("GEMINI_VIDEO_MAX_MB", "80"))
+# 遇到「连接被对端断开」等瞬时网络错误（常见于走代理访问 Google）时的额外重试次数。
+GEMINI_VIDEO_MAX_RETRIES = int(os.getenv("GEMINI_VIDEO_MAX_RETRIES", "2"))
 
-# 视频音频转写：先用 ffmpeg 从视频提取音频，再调用 OpenAI-compatible / multipart ASR API。
+# 视频音频转写。默认 generic 兼容旧的 multipart ASR；aliyun_tingwu 走通义听悟离线任务。
+AUDIO_TRANSCRIPTION_PROVIDER = os.getenv("AUDIO_TRANSCRIPTION_PROVIDER", "generic").lower()
 AUDIO_TRANSCRIPTION_API_URL = os.getenv("AUDIO_TRANSCRIPTION_API_URL", "")
 AUDIO_TRANSCRIPTION_API_KEY = os.getenv("AUDIO_TRANSCRIPTION_API_KEY", "")
 AUDIO_TRANSCRIPTION_API_KEY_HEADER = os.getenv("AUDIO_TRANSCRIPTION_API_KEY_HEADER", "Authorization")
@@ -64,6 +67,25 @@ AUDIO_TRANSCRIPTION_AUTO_EXTRACT = os.getenv("AUDIO_TRANSCRIPTION_AUTO_EXTRACT",
 AUDIO_TRANSCRIPTION_SAMPLE_RATE = int(os.getenv("AUDIO_TRANSCRIPTION_SAMPLE_RATE", "16000"))
 AUDIO_TRANSCRIPTION_BITRATE = os.getenv("AUDIO_TRANSCRIPTION_BITRATE", "64k")
 FFMPEG_BIN = os.getenv("FFMPEG_BIN", "")
+
+# 阿里云通义听悟 OpenAPI。AccessKey 也兼容阿里云官方环境变量名。
+ALIYUN_TINGWU_ACCESS_KEY_ID = (
+    os.getenv("ALIYUN_TINGWU_ACCESS_KEY_ID")
+    or os.getenv("ALIBABA_CLOUD_ACCESS_KEY_ID", "")
+)
+ALIYUN_TINGWU_ACCESS_KEY_SECRET = (
+    os.getenv("ALIYUN_TINGWU_ACCESS_KEY_SECRET")
+    or os.getenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET", "")
+)
+ALIYUN_TINGWU_APP_KEY = os.getenv("ALIYUN_TINGWU_APP_KEY", "")
+ALIYUN_TINGWU_ENDPOINT = os.getenv("ALIYUN_TINGWU_ENDPOINT", "tingwu.cn-beijing.aliyuncs.com")
+ALIYUN_TINGWU_REGION_ID = os.getenv("ALIYUN_TINGWU_REGION_ID", "cn-beijing")
+ALIYUN_TINGWU_SOURCE_LANGUAGE = os.getenv("ALIYUN_TINGWU_SOURCE_LANGUAGE", "cn")
+ALIYUN_TINGWU_OUTPUT_LEVEL = int(os.getenv("ALIYUN_TINGWU_OUTPUT_LEVEL", "1"))
+ALIYUN_TINGWU_POLL_INTERVAL = float(os.getenv("ALIYUN_TINGWU_POLL_INTERVAL", "5"))
+ALIYUN_TINGWU_TASK_TIMEOUT = float(os.getenv("ALIYUN_TINGWU_TASK_TIMEOUT", "600"))
+ALIYUN_TINGWU_DIARIZATION_ENABLED = os.getenv("ALIYUN_TINGWU_DIARIZATION_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
+ALIYUN_TINGWU_TRANSCRIPTION_MODEL = os.getenv("ALIYUN_TINGWU_TRANSCRIPTION_MODEL", "")
 
 # ---------- Skill（单一真源）路径 ----------
 SKILL_DIR = PROJECT_ROOT / ".claude" / "skills" / "social-post-clone"

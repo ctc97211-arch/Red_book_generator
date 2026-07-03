@@ -7,11 +7,15 @@ contents[0].parts = inline_data(video base64) + text(prompt)
 后端会把可下载的视频 URL 临时读成 bytes/base64，再交给 Gemini 输出分镜逆向 Markdown。
 """
 import base64
+import logging
 import mimetypes
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 import httpx
+
+log = logging.getLogger("uvicorn.error")
 
 from backend import config
 from backend.llm.base import loads_lenient
@@ -113,13 +117,7 @@ def _call_gemini_video(video_url: str, *, mime_type: Optional[str] = None) -> Di
         config.GEMINI_API_KEY_HEADER: config.GEMINI_API_KEY,
     }
 
-    try:
-        resp = httpx.post(endpoint, json=payload, headers=headers, timeout=config.GEMINI_VIDEO_TIMEOUT)
-        resp.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        raise RuntimeError(_gemini_http_error(exc.response)) from exc
-    except Exception as exc:
-        raise RuntimeError(f"Gemini 视频理解请求失败：{exc}") from exc
+    resp = _post_gemini_with_retry(endpoint, payload, headers)
 
     data = resp.json()
     text = _extract_response_text(data)
@@ -131,6 +129,50 @@ def _call_gemini_video(video_url: str, *, mime_type: Optional[str] = None) -> Di
     except Exception:
         parsed = {"analysis_markdown": text}
     return parsed if isinstance(parsed, dict) else {"summary": str(parsed)}
+
+
+def _post_gemini_with_retry(
+    endpoint: str,
+    payload: Dict[str, Any],
+    headers: Dict[str, str],
+) -> httpx.Response:
+    """POST 到 Gemini，遇到瞬时网络错误（连接被断开/超时）时自动重试若干次。
+
+    走代理访问 Google 时，上传较大的视频常出现「Server disconnected」这类瞬时错误，
+    同一个视频这次失败、下次又成功。这里做有限重试，把这种抖动兜住；
+    但对 HTTP 4xx/5xx 这类真实的接口错误不重试，直接抛出真实原因。
+    """
+    attempts = max(1, config.GEMINI_VIDEO_MAX_RETRIES + 1)
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, attempts + 1):
+        try:
+            resp = httpx.post(endpoint, json=payload, headers=headers, timeout=config.GEMINI_VIDEO_TIMEOUT)
+            resp.raise_for_status()
+            return resp
+        except httpx.HTTPStatusError as exc:
+            # 接口明确返回了状态码（鉴权失败、模型不存在等）——真实错误，不重试。
+            raise RuntimeError(_gemini_http_error(exc.response)) from exc
+        except httpx.TransportError as exc:
+            # 连接层瞬时错误（断连/超时/代理抖动）——值得重试。
+            last_exc = exc
+            if attempt < attempts:
+                log.warning(
+                    "Gemini 视频理解请求瞬时失败（第 %s/%s 次）：%s，%.1fs 后重试",
+                    attempt,
+                    attempts,
+                    exc,
+                    1.5 * attempt,
+                )
+                time.sleep(1.5 * attempt)
+                continue
+            raise RuntimeError(
+                f"Gemini 视频理解请求失败（重试 {attempts} 次仍失败）：{exc}"
+            ) from exc
+        except Exception as exc:
+            raise RuntimeError(f"Gemini 视频理解请求失败：{exc}") from exc
+
+    # 理论上不会走到这里；兜底以防万一。
+    raise RuntimeError(f"Gemini 视频理解请求失败：{last_exc}")
 
 
 def _video_part(video_url: str, mime_type: str) -> Dict[str, Any]:

@@ -51,10 +51,15 @@ def health():
             "rewrite_workflow": bool(config.N8N_REWRITE_WEBHOOK_URL),
             "image_workflow": bool(config.N8N_IMAGE_WEBHOOK_URL or config.IMAGE_GENERATION_API_URL),
             "video_workflow": bool(config.N8N_VIDEO_WEBHOOK_URL),
-            "gemini_video_enabled": bool(config.GEMINI_API_KEY),
+            "gemini_video_enabled": bool(config.GEMINI_VIDEO_AUTO_EXTRACT and config.GEMINI_API_KEY),
             "gemini_video_model": config.GEMINI_VIDEO_MODEL,
             "audio_transcription_enabled": audio_transcription_service.is_enabled(),
-            "audio_transcription_model": config.AUDIO_TRANSCRIPTION_MODEL,
+            "audio_transcription_provider": config.AUDIO_TRANSCRIPTION_PROVIDER,
+            "audio_transcription_model": (
+                config.ALIYUN_TINGWU_TRANSCRIPTION_MODEL
+                if config.AUDIO_TRANSCRIPTION_PROVIDER == "aliyun_tingwu"
+                else config.AUDIO_TRANSCRIPTION_MODEL
+            ),
             "ffmpeg_available": audio_transcription_service.ffmpeg_available(),
             "tikhub_enabled": bool(config.TIKHUB_API_KEY),
             "jizhile_enabled": bool(config.JIZHILE_API_KEY),
@@ -110,6 +115,28 @@ def analyze_video(req: VideoAnalyzeRequest):
     except Exception as exc:
         log.exception("video analyze failed")
         raise HTTPException(status_code=502, detail=f"视频理解失败：{exc}")
+
+
+@app.get("/api/video/transcription/{task_id}")
+def video_transcription_status(
+    task_id: str,
+    video_url: str = Query("", alias="video_url"),
+    source_url: str = Query("", alias="source_url"),
+    platform: str = Query("video", alias="platform"),
+):
+    """Check an existing Tongyi Tingwu transcription task once."""
+    try:
+        return audio_transcription_service.check_aliyun_tingwu_task(
+            task_id,
+            video_url=video_url,
+            source_url=source_url or video_url,
+            platform=platform or "video",
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        log.exception("video transcription status failed")
+        raise HTTPException(status_code=502, detail=f"视频音频转写状态查询失败：{exc}")
 
 
 @app.post("/api/generate", response_model=GeneratedPost)

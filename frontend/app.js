@@ -25,6 +25,7 @@ const state = {
   genStarted: false,
   // 提取进度（保留）
   extractProgress: 0, extractProgressTimer: null, extractProgressStep: 0,
+  videoPollTimer: null, videoPollTaskId: null, videoPollAttempts: 0,
 };
 
 const VIDEO_HINT_PLATFORMS = new Set(["xiaohongshu", "douyin", "kuaishou", "bilibili", "wechat_video"]);
@@ -144,7 +145,9 @@ async function loadHealth() {
     const p = h.pipeline || {};
     const img = p.image_workflow ? "图片API: 已接入" : "图片API: 待接入";
     const geminiVideo = p.gemini_video_enabled ? `Gemini视频: ${p.gemini_video_model || "on"}` : "Gemini视频: off";
-    const audioAsr = p.audio_transcription_enabled ? `音频转写: ${p.audio_transcription_model || "on"}` : "音频转写: off";
+    const audioProvider = p.audio_transcription_provider || "generic";
+    const audioModel = p.audio_transcription_model ? `/${p.audio_transcription_model}` : "";
+    const audioAsr = p.audio_transcription_enabled ? `音频转写: ${audioProvider}${audioModel}` : "音频转写: off";
     $("#providerBadge").textContent =
       `LLM: ${h.llm_provider} · ${geminiVideo} · ${audioAsr} · ffmpeg: ${p.ffmpeg_available ? "on" : "off"} · TikHub: ${p.tikhub_enabled ? "on" : "off"} · 极致了: ${p.jizhile_enabled ? "on" : "off"} · ${img}`;
   } catch (_) {
@@ -186,14 +189,23 @@ async function extractInfo() {
   }
   setBusy("#extractBtn", true);
   $("#extractBtn").textContent = "提取中...";
+  stopVideoTranscriptionPolling();
   startExtractProgress();
   try {
     const data = await api("/api/extract", { method: "POST", body: JSON.stringify({ url, ...readSourceHints() }) });
     populateEditor(data, data.needs_manual ? "接口没有抓到完整内容，请手动补全后出稿" : "信息已提取，可编辑后出稿");
     openEditorFold();
     const note = data.raw && data.raw.note ? "：" + data.raw.note : "";
+    const videoWarning = videoExtractWarning(data);
+    const videoPending = maybeStartVideoTranscriptionPolling(data);
     completeExtractProgress(data.needs_manual);
-    toast(data.needs_manual ? "需要手动补全" + note : "提取完成", data.needs_manual ? "warn" : "success");
+    if (videoPending) {
+      toast("视频口播仍在转写，完成后会自动写入编辑区。", "warn");
+    } else if (videoWarning) {
+      toast(videoWarning, "warn");
+    } else {
+      toast(data.needs_manual ? "需要手动补全" + note : "提取完成", data.needs_manual ? "warn" : "success");
+    }
   } catch (e) {
     failExtractProgress(e.message);
     toast("提取失败：" + e.message, "error");
@@ -221,10 +233,107 @@ function videoExtractStatus(extracted) {
   if (extracted.video.transcript) return "已检测到视频，并写入口播转写";
   const raw = extracted.raw || {};
   if (raw.video_transcription_status === "done") return "视频音频转写已完成";
+  if (raw.video_transcription_status === "pending") return "视频音频转写处理中，完成后会自动写入";
   if (raw.video_transcription_status === "failed") return "检测到视频，但音频转写失败";
   if (raw.video_transcription_status === "disabled") return "检测到视频，但未配置音频转写 API";
+  if (raw.video_analysis_status === "failed") return "检测到视频，但视频理解失败";
+  if (raw.video_analysis_status === "disabled") return "检测到视频，但未配置视频理解 API";
   if (raw.video_analysis_status === "missing_video_url") return "检测到视频，但平台没有返回可下载地址";
   return "已检测到视频";
+}
+
+function videoExtractWarning(extracted) {
+  if (!extracted || !extracted.video) return "";
+  const raw = extracted.raw || {};
+  // 只要拿到了口播转写（或任一来源成功），就算提取成功，
+  // 不因为另一路（如视觉理解）失败而弹失败警告，避免同一帖子结果忽好忽坏的观感。
+  if (extracted.video.transcript || raw.video_transcription_status === "done") return "";
+  if (raw.video_transcription_status !== "failed" && raw.video_analysis_status !== "failed") return "";
+  const note = String(raw.note || "").trim();
+  if (!note) return videoExtractStatus(extracted);
+  return note.length > 260 ? note.slice(0, 260) + "..." : note;
+}
+
+function maybeStartVideoTranscriptionPolling(extracted) {
+  const raw = (extracted && extracted.raw) || {};
+  const taskId = raw.video_transcription_task_id;
+  if (raw.video_transcription_status !== "pending" || !taskId) return false;
+
+  stopVideoTranscriptionPolling();
+  state.videoPollTaskId = taskId;
+  state.videoPollAttempts = 0;
+
+  const poll = async () => {
+    state.videoPollAttempts += 1;
+    try {
+      const qs = new URLSearchParams({
+        source_url: extracted.source_url || "",
+        platform: extracted.platform || "video",
+      });
+      const result = await api(`/api/video/transcription/${encodeURIComponent(taskId)}?${qs.toString()}`);
+      if (result.status === "done") {
+        stopVideoTranscriptionPolling();
+        const merged = mergeVideoTranscriptionResult(readEditedExtracted(false) || state.extracted || extracted, result);
+        populateEditor(merged, "视频口播转写已完成，已自动写入。");
+        toast("视频口播转写完成，已写入编辑区", "success");
+        return;
+      }
+      if (result.status === "failed") {
+        stopVideoTranscriptionPolling();
+        toast(result.error || "视频口播转写失败", "error");
+        return;
+      }
+      updateEditorStatusSuffix(`视频音频转写处理中（${result.task_status || "ONGOING"}）`);
+      if (state.videoPollAttempts >= 60) {
+        stopVideoTranscriptionPolling();
+        toast("视频口播转写长时间未完成，请稍后重新提取或检查视频地址。", "warn");
+      }
+    } catch (e) {
+      if (state.videoPollAttempts >= 3) {
+        stopVideoTranscriptionPolling();
+        toast("视频转写状态查询失败：" + e.message, "warn");
+      }
+    }
+  };
+
+  state.videoPollTimer = setInterval(poll, 10000);
+  setTimeout(poll, 1500);
+  return true;
+}
+
+function stopVideoTranscriptionPolling() {
+  if (state.videoPollTimer) clearInterval(state.videoPollTimer);
+  state.videoPollTimer = null;
+  state.videoPollTaskId = null;
+  state.videoPollAttempts = 0;
+}
+
+function mergeVideoTranscriptionResult(current, result) {
+  const transcript = String(result.transcript || (result.extracted && result.extracted.video && result.extracted.video.transcript) || "").trim();
+  if (!transcript) return current;
+  const next = JSON.parse(JSON.stringify(current || {}));
+  next.video = { ...(next.video || {}), transcript };
+  const body = String(next.body || "").trim();
+  if (!body.includes(transcript)) {
+    next.body = [body, "【视频音频转写】\n" + transcript].filter(Boolean).join("\n\n");
+  }
+  next.raw = {
+    ...(next.raw || {}),
+    video_transcription_status: "done",
+    video_transcription_task_id: result.task_id,
+    video_transcription_task_status: result.task_status,
+    video_transcription_result: result.extracted && result.extracted.raw,
+  };
+  next.needs_manual = false;
+  state.extracted = next;
+  return next;
+}
+
+function updateEditorStatusSuffix(suffix) {
+  const el = $("#editorStatus");
+  if (!el) return;
+  const base = (el.textContent || "信息已更新，可继续编辑。").split(" · ")[0];
+  el.textContent = [base, suffix].filter(Boolean).join(" · ");
 }
 
 function readSourceHints() {
@@ -765,6 +874,7 @@ async function finishRun() {
 
 function stopAllTimers() {
   if (state.progressTimer) clearInterval(state.progressTimer); state.progressTimer = null;
+  stopVideoTranscriptionPolling();
   stopTypewriter();
   stopImageEngine();
   stopElapsedClock();
@@ -776,9 +886,38 @@ function normalizedVariants(artifact) {
   return [{
     index: 1, provider: artifact && artifact.provider, fallback: artifact && artifact.fallback,
     copy: (artifact && artifact.copy) || {}, images: (artifact && artifact.images) || [],
-    image_request: artifact && artifact.image_request, final_text: (artifact && artifact.final_text) || "",
+    image_request: artifact && artifact.image_request,
+    image_mode: artifact && artifact.image_mode,
+    image_api_ready: artifact && artifact.image_api_ready,
+    image_error: artifact && artifact.image_error,
+    final_text: (artifact && artifact.final_text) || "",
   }];
 }
+
+function imageStatusMessage(variant) {
+  if (!variant) return "";
+  if (variant.image_error) return `图片生成失败：${variant.image_error}`;
+  const images = variant.images || [];
+  const hasImageUrl = images.some((img) => img && img.url);
+  if (!images.length || hasImageUrl) return "";
+  if (variant.image_mode === "pending_api") return "图片 API 尚未接入，已保留图片提示词。";
+  return "图片接口没有返回可用图片 URL，已保留图片提示词。";
+}
+
+function imageCardBadge(variant) {
+  if (!imageStatusMessage(variant)) return "";
+  if (variant && variant.image_error) return "图片生成失败";
+  if (variant && variant.image_mode === "pending_api") return "待接入图片 API";
+  return "无图片 URL";
+}
+
+function firstImageNotice(variants) {
+  const withError = variants.find((v) => v && v.image_error);
+  if (withError) return imageStatusMessage(withError);
+  const withStatus = variants.find((v) => imageStatusMessage(v));
+  return withStatus ? imageStatusMessage(withStatus) : "";
+}
+
 function renderFinal(artifact) {
   if (!artifact) return;
   $("#resultPanel").hidden = false;
@@ -791,6 +930,11 @@ function renderFinal(artifact) {
   note.textContent = fallback ? fallback.fallback : `${variants.length} 条裂变结果${providers.length ? " · " + providers.join(" / ") : ""}`;
   note.className = fallback ? "prov-note fallback" : "prov-note";
 
+  const imageNotice = firstImageNotice(variants);
+  const imageNoticeEl = $("#imageNotice");
+  imageNoticeEl.textContent = imageNotice;
+  imageNoticeEl.hidden = !imageNotice;
+
   $("#variantList").innerHTML = variants.map(renderResultCard).join("");
   $("#imageRequest").textContent = JSON.stringify(variants.map((v) => ({ index: v.index, image_request: v.image_request || null })), null, 2);
 }
@@ -798,12 +942,14 @@ function renderResultCard(variant, idx) {
   const copy = variant.copy || {};
   const styleTag = (copy.tags && copy.tags[0]) || copy.cover_suggestion || "新版本";
   const coverImg = (variant.images || []).find((i) => i.url);
+  const imageBadge = coverImg ? "" : imageCardBadge(variant);
   const coverInner = coverImg ? `<img src="${escapeAttr(coverImg.url)}" alt="封面" />` : "";
   const coverStyle = coverImg ? "background:#04101f" : "background:" + COVER_BG[idx % COVER_BG.length];
   return `
     <article class="rcard" data-index="${idx}" style="animation-delay:${(idx * 0.05).toFixed(2)}s">
       <div class="rcard-cover" style="${coverStyle}">
         ${coverInner}
+        ${imageBadge ? `<span class="rcard-image-state">${escapeHtml(imageBadge)}</span>` : ""}
         <span class="rcard-tag">${escapeHtml(styleTag)}</span>
       </div>
       <div class="rcard-body">
@@ -824,7 +970,10 @@ function openModal(idx) {
   $("#modalCover").style.cssText = coverImg ? "background:#04101f" : "background:" + COVER_BG[idx % COVER_BG.length];
   $("#modalCover").innerHTML = coverImg ? `<img src="${escapeAttr(coverImg.url)}" alt="封面" />` : "";
   const imgs = (v.images || []).filter((i) => i.url);
-  $("#modalImages").innerHTML = imgs.map((i) => `<img src="${escapeAttr(i.url)}" alt="配图" />`).join("");
+  const imageStatus = imageStatusMessage(v);
+  $("#modalImages").innerHTML = imgs.length
+    ? imgs.map((i) => `<img src="${escapeAttr(i.url)}" alt="配图" />`).join("")
+    : (imageStatus ? `<div class="phone-image-empty">${escapeHtml(imageStatus)}</div>` : "");
   $("#modalTitle").textContent = copy.title || "未命名标题";
   $("#modalBody").textContent = copy.body || "";
   $("#modalTags").innerHTML = (copy.tags || []).map((t) => `<span>#${escapeHtml(t)}</span>`).join("");

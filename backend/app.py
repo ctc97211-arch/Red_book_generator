@@ -3,10 +3,24 @@
 运行：uvicorn backend.app:app --reload   （在项目根目录执行）
 """
 
-from fastapi import FastAPI, HTTPException
+import logging
+import ipaddress
+import socket
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from backend import config, extraction_service, jobs, pipeline_jobs, skill_runtime
+from backend import (
+    audio_transcription_service,
+    config,
+    extraction_service,
+    gemini_video_service,
+    jobs,
+    pipeline_jobs,
+    skill_runtime,
+)
 from backend.models import (
     ExtractedPost,
     ExtractRequest,
@@ -14,11 +28,16 @@ from backend.models import (
     GenerateRequest,
     PipelineRunRequest,
     RunRequest,
+    VideoAnalyzeRequest,
 )
 from backend.scrapers.factory import detect_platform
 from backend.scrapers.manual import build_from_manual
 
 app = FastAPI(title="模拟社交平台帖子仿写生成", version="0.1.0")
+log = logging.getLogger("uvicorn.error")
+
+_IMAGE_PROXY_MAX_BYTES = 15 * 1024 * 1024
+_IMAGE_PROXY_TIMEOUT = 30.0
 
 
 @app.get("/api/health")
@@ -31,7 +50,14 @@ def health():
             "extract_workflow": bool(config.N8N_EXTRACT_WEBHOOK_URL),
             "rewrite_workflow": bool(config.N8N_REWRITE_WEBHOOK_URL),
             "image_workflow": bool(config.N8N_IMAGE_WEBHOOK_URL or config.IMAGE_GENERATION_API_URL),
+            "video_workflow": bool(config.N8N_VIDEO_WEBHOOK_URL),
+            "gemini_video_enabled": bool(config.GEMINI_API_KEY),
+            "gemini_video_model": config.GEMINI_VIDEO_MODEL,
+            "audio_transcription_enabled": audio_transcription_service.is_enabled(),
+            "audio_transcription_model": config.AUDIO_TRANSCRIPTION_MODEL,
+            "ffmpeg_available": audio_transcription_service.ffmpeg_available(),
             "tikhub_enabled": bool(config.TIKHUB_API_KEY),
+            "jizhile_enabled": bool(config.JIZHILE_API_KEY),
         },
     }
 
@@ -48,7 +74,7 @@ def sample():
 @app.post("/api/extract", response_model=ExtractedPost)
 def extract(req: ExtractRequest):
     """抓取链接内容 → 归一化 ExtractedPost。失败则 needs_manual=true。"""
-    platform = detect_platform(req.url or "")
+    platform = req.platform if req.platform and req.platform != "auto" else detect_platform(req.url or "")
 
     # 1) 用户已手动粘贴 → 直接采用（兜底，永远可用）
     if req.manual and (req.manual.body or req.manual.title):
@@ -59,7 +85,31 @@ def extract(req: ExtractRequest):
         raise HTTPException(status_code=400, detail="请提供链接 url，或手动粘贴 manual 内容。")
 
     # 3) 走统一抽取服务；任何异常都回退到 needs_manual
-    return extraction_service.extract_from_url(req.url)
+    return extraction_service.extract_from_url(
+        req.url,
+        platform_hint=req.platform,
+        source_type=req.source_type,
+    )
+
+
+@app.post("/api/video/analyze", response_model=ExtractedPost)
+def analyze_video(req: VideoAnalyzeRequest):
+    """Gemini 视频理解：视频 URL / YouTube URL → ExtractedPost。"""
+    try:
+        return gemini_video_service.analyze_video_url(
+            req.video_url,
+            source_url=req.source_url or req.video_url,
+            platform=req.platform or detect_platform(req.source_url or req.video_url) or "video",
+            mime_type=req.mime_type,
+        )
+    except RuntimeError as exc:
+        if "GEMINI_API_KEY" in str(exc):
+            raise HTTPException(status_code=400, detail=str(exc))
+        log.exception("video analyze failed")
+        raise HTTPException(status_code=502, detail=f"视频理解失败：{exc}")
+    except Exception as exc:
+        log.exception("video analyze failed")
+        raise HTTPException(status_code=502, detail=f"视频理解失败：{exc}")
 
 
 @app.post("/api/generate", response_model=GeneratedPost)
@@ -93,11 +143,19 @@ def job_status(job_id: str):
 
 @app.post("/api/pipeline/run")
 def pipeline_run(req: PipelineRunRequest):
-    """一键流水线：URL → 信息抓取 → 文案替换 → 图片生成 → 成品整合。"""
+    """一键流水线：URL/编辑信息 → 多次裂变 → 图片生成 → 成品整合。"""
     url = (req.url or "").strip()
-    if not url:
-        raise HTTPException(status_code=400, detail="请先粘贴链接。")
-    job_id = pipeline_jobs.start_job(url, req.options, req.provider)
+    if not url and req.extracted is None:
+        raise HTTPException(status_code=400, detail="请先粘贴链接，或填写左下角提取信息。")
+    job_id = pipeline_jobs.start_job(
+        url=url or None,
+        platform=req.platform,
+        source_type=req.source_type,
+        options=req.options,
+        provider=req.provider,
+        extracted=req.extracted,
+        variant_count=req.variant_count,
+    )
     return {"jobId": job_id}
 
 
@@ -107,6 +165,79 @@ def pipeline_job_status(job_id: str):
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在或已过期。")
     return job
+
+
+@app.get("/api/images/proxy")
+def proxy_generated_image(url: str = Query(..., min_length=1)):
+    """Fetch generated images through the app origin so the browser can copy them."""
+    target_url = url.strip()
+    parsed = urlparse(target_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="图片地址无效。")
+    if not pipeline_jobs.has_generated_image_url(target_url) and not _is_public_http_url(parsed):
+        raise HTTPException(status_code=403, detail="只能复制当前生成结果或公网图片。")
+
+    import httpx
+
+    chunks = []
+    total = 0
+    try:
+        with httpx.stream(
+            "GET",
+            target_url,
+            follow_redirects=True,
+            timeout=_IMAGE_PROXY_TIMEOUT,
+            headers={"User-Agent": "RedBookGenerator/0.1"},
+        ) as resp:
+            resp.raise_for_status()
+            media_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if not media_type.startswith("image/"):
+                raise HTTPException(status_code=415, detail="目标地址返回的不是图片。")
+
+            for chunk in resp.iter_bytes():
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > _IMAGE_PROXY_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="图片过大，无法复制到剪贴板。")
+                chunks.append(chunk)
+    except HTTPException:
+        raise
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"图片下载失败（HTTP {exc.response.status_code}）。")
+    except Exception as exc:
+        log.exception("image proxy failed")
+        raise HTTPException(status_code=502, detail=f"图片下载失败：{exc}")
+
+    return Response(
+        content=b"".join(chunks),
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=300"},
+    )
+
+
+def _is_public_http_url(parsed) -> bool:
+    hostname = parsed.hostname
+    if not hostname:
+        return False
+
+    try:
+        addresses = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return False
+
+    for address in addresses:
+        ip = ipaddress.ip_address(address[4][0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return False
+    return bool(addresses)
 
 
 # ---- 前端静态托管（必须放在所有 /api 路由之后）----

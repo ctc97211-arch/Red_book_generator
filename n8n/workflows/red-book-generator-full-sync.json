@@ -1,0 +1,294 @@
+{
+  "name": "Red Book Generator Full Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "Red Book Generator 同步工作流\n\nProduction webhook paths:\n- POST /webhook/post-extract\n- POST /webhook/post-rewrite\n- POST /webhook/post-images\n- POST /webhook/post-video-analyze\n\nSecrets are read from n8n environment variables. Do not paste API keys into nodes."
+      },
+      "id": "note-full-sync",
+      "name": "Workflow Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "post-rewrite-full-sync",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-post-rewrite",
+      "name": "Webhook - post-rewrite",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        -120
+      ],
+      "webhookId": "red-book-post-rewrite"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $input.first().json.body ?? $input.first().json;\nconst env = globalThis.process?.env ?? {};\nconst baseUrl = (env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\\/$/, '');\nconst apiKey = env.DEEPSEEK_API_KEY;\nif (!apiKey) throw new Error('Missing DEEPSEEK_API_KEY in n8n environment variables.');\nconst system = req.system || '你是社媒内容仿写助手，只输出合法 JSON。';\nconst user = req.user || JSON.stringify({ extracted: req.extracted, options: req.options }, null, 2);\nconst response = await fetch(`${baseUrl}/chat/completions`, {\n  method: 'POST',\n  headers: {\n    'Authorization': `Bearer ${apiKey}`,\n    'Content-Type': 'application/json'\n  },\n  body: JSON.stringify({\n    model: env.DEEPSEEK_MODEL || 'deepseek-chat',\n    messages: [\n      { role: 'system', content: system },\n      { role: 'user', content: user }\n    ],\n    temperature: 1.1,\n    response_format: { type: 'json_object' }\n  })\n});\nconst data = await response.json();\nif (!response.ok) throw new Error(`DeepSeek request failed: ${JSON.stringify(data).slice(0, 500)}`);\nconst text = data?.choices?.[0]?.message?.content || '';\nlet parsed;\ntry {\n  parsed = JSON.parse(text);\n} catch (error) {\n  const match = text.match(/\\{[\\s\\S]*\\}/);\n  if (!match) throw error;\n  parsed = JSON.parse(match[0]);\n}\nconst tags = Array.isArray(parsed.tags) ? parsed.tags : (parsed.tags ? [String(parsed.tags)] : []);\nreturn [{ json: {\n  platform: parsed.platform || req.target_content_type || req.platform || 'unknown',\n  title: parsed.title || '',\n  body: parsed.body || '',\n  tags: tags.map(tag => String(tag).trim().replace(/^#/, '')).filter(Boolean),\n  cover_suggestion: parsed.cover_suggestion || null,\n  image_prompts: Array.isArray(parsed.image_prompts) ? parsed.image_prompts : [],\n  style_notes: parsed.style_notes || null,\n  alt_titles: Array.isArray(parsed.alt_titles) ? parsed.alt_titles : []\n}}];"
+      },
+      "id": "code-rewrite-deepseek",
+      "name": "Rewrite via DeepSeek",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-post-rewrite",
+      "name": "Respond - post-rewrite",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        40,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "post-images",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-post-images",
+      "name": "Webhook - post-images",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        120
+      ],
+      "webhookId": "red-book-post-images"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $input.first().json.body ?? $input.first().json;\nconst env = globalThis.process?.env ?? {};\nconst endpoint = env.IMAGE_GENERATION_API_URL || 'https://ark.cn-beijing.volces.com/api/v3/images/generations';\nconst apiKey = env.IMAGE_GENERATION_API_KEY;\nif (!apiKey) throw new Error('Missing IMAGE_GENERATION_API_KEY in n8n environment variables.');\nconst prompts = Array.isArray(req.prompts) ? req.prompts.slice(0, 4) : [];\nconst images = [];\nfor (let i = 0; i < prompts.length; i += 1) {\n  const prompt = `${String(prompts[i]).replace(/\\s+/g, ' ').trim()}。要求：原创画面，不使用真实人物肖像、真实品牌 logo、赛事标识或版权角色，不出现可识别文字。`;\n  const response = await fetch(endpoint, {\n    method: 'POST',\n    headers: {\n      'Authorization': `Bearer ${apiKey}`,\n      'Content-Type': 'application/json'\n    },\n    body: JSON.stringify({\n      model: env.IMAGE_GENERATION_MODEL || 'doubao-seedream-5-0-260128',\n      prompt,\n      sequential_image_generation: 'disabled',\n      response_format: 'url',\n      size: env.IMAGE_GENERATION_SIZE || '2K',\n      stream: false,\n      watermark: true\n    })\n  });\n  const data = await response.json();\n  if (!response.ok) throw new Error(`Image request failed: ${JSON.stringify(data).slice(0, 500)}`);\n  const item = data?.data?.[0] || {};\n  const url = item.url || item.image_url || item.output_url || null;\n  images.push({ id: `img-${i + 1}`, status: url ? 'done' : 'pending_api', url, prompt: prompts[i], caption: `图 ${i + 1}`, meta: { provider: 'volcengine-ark-seedream', raw: item } });\n}\nreturn [{ json: { images, request: req } }];"
+      },
+      "id": "code-generate-images",
+      "name": "Generate Images via Seedream",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-post-images",
+      "name": "Respond - post-images",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        40,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "post-video-analyze",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-post-video",
+      "name": "Webhook - post-video-analyze",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        360
+      ],
+      "webhookId": "red-book-post-video-analyze"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $input.first().json.body ?? $input.first().json;\nconst env = globalThis.process?.env ?? {};\nconst apiKey = env.GEMINI_API_KEY;\nif (!apiKey) throw new Error('Missing GEMINI_API_KEY in n8n environment variables.');\nconst model = env.GEMINI_VIDEO_MODEL || 'gemini-3.5-flash';\nconst baseUrl = (env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\\/$/, '');\nconst videoUrl = req.video_url;\nif (!videoUrl) throw new Error('Missing video_url.');\nconst prompt = '你是短视频分镜逆向工程师。请输出 JSON：{\"title\":\"...\",\"body\":\"...\",\"tags\":[],\"transcript\":\"...\",\"summary\":\"...\"}。body 要包含画面、口播、场景顺序和可复用内容要点。';\nconst response = await fetch(`${baseUrl}/v1beta/models/${model}:generateContent`, {\n  method: 'POST',\n  headers: {\n    [env.GEMINI_API_KEY_HEADER || 'x-goog-api-key']: apiKey,\n    'Content-Type': 'application/json'\n  },\n  body: JSON.stringify({\n    contents: [{ role: 'user', parts: [\n      { file_data: { mime_type: req.mime_type || 'video/mp4', file_uri: videoUrl } },\n      { text: prompt }\n    ] }]\n  })\n});\nconst data = await response.json();\nif (!response.ok) throw new Error(`Gemini request failed: ${JSON.stringify(data).slice(0, 500)}`);\nconst text = data?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('\\n') || data?.output_text || '';\nlet parsed = {};\ntry { parsed = JSON.parse(text.match(/\\{[\\s\\S]*\\}/)?.[0] || text); } catch (_) { parsed = { body: text }; }\nconst extracted = {\n  platform: req.platform || 'video',\n  source_url: req.source_url || videoUrl,\n  title: parsed.title || '视频内容分析',\n  body: parsed.body || parsed.summary || text,\n  tags: Array.isArray(parsed.tags) ? parsed.tags : [],\n  author: {},\n  images: [],\n  video: { url: videoUrl, transcript: parsed.transcript || parsed.summary || null },\n  metrics: {},\n  raw: { source: 'n8n_gemini_video', model, data },\n  fetched_at: new Date().toISOString(),\n  needs_manual: false\n};\nreturn [{ json: { extracted } }];"
+      },
+      "id": "code-video-gemini",
+      "name": "Analyze Video via Gemini",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-post-video",
+      "name": "Respond - post-video-analyze",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        40,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "post-extract",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-post-extract",
+      "name": "Webhook - post-extract",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        600
+      ],
+      "webhookId": "red-book-post-extract"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $input.first().json.body ?? $input.first().json;\nconst url = req.url || req.source_url || '';\nconst detect = (value) => {\n  const u = String(value || '').toLowerCase();\n  if (u.includes('xiaohongshu.com') || u.includes('xhslink.com')) return 'xiaohongshu';\n  if (u.includes('douyin.com') || u.includes('iesdouyin')) return 'douyin';\n  if (u.includes('bilibili.com') || u.includes('b23.tv')) return 'bilibili';\n  if (u.includes('mp.weixin.qq.com') || u.includes('__biz=')) return 'wechat_article';\n  if (u.includes('channels.weixin.qq.com') || u.includes('finder.video.qq.com')) return 'wechat_video';\n  if (u.includes('kuaishou.com') || u.includes('kwai')) return 'kuaishou';\n  return 'unknown';\n};\nconst platform = req.platform || detect(url);\nconst extracted = {\n  platform,\n  source_url: url,\n  title: '',\n  body: '',\n  tags: [],\n  author: {},\n  images: [],\n  metrics: {},\n  raw: {\n    source: 'n8n_extract_contract',\n    note: 'This webhook is wired for the current app. Add TikHub/Jizhile HTTP nodes here if you want extraction to run fully inside n8n; otherwise leave N8N_EXTRACT_WEBHOOK_URL empty and the FastAPI backend will use its local extractors.'\n  },\n  fetched_at: new Date().toISOString(),\n  needs_manual: true\n};\nreturn [{ json: { extracted } }];"
+      },
+      "id": "code-extract-contract",
+      "name": "Extract Contract",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "respond-post-extract",
+      "name": "Respond - post-extract",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        40,
+        600
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook - post-rewrite": {
+      "main": [
+        [
+          {
+            "node": "Rewrite via DeepSeek",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rewrite via DeepSeek": {
+      "main": [
+        [
+          {
+            "node": "Respond - post-rewrite",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - post-images": {
+      "main": [
+        [
+          {
+            "node": "Generate Images via Seedream",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Images via Seedream": {
+      "main": [
+        [
+          {
+            "node": "Respond - post-images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - post-video-analyze": {
+      "main": [
+        [
+          {
+            "node": "Analyze Video via Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Video via Gemini": {
+      "main": [
+        [
+          {
+            "node": "Respond - post-video-analyze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - post-extract": {
+      "main": [
+        [
+          {
+            "node": "Extract Contract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Contract": {
+      "main": [
+        [
+          {
+            "node": "Respond - post-extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": []
+}

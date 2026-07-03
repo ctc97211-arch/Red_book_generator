@@ -1,10 +1,10 @@
 """按链接域名识别平台、获取对应抓取器。"""
 from typing import Optional
 
-from backend import config
 from backend.scrapers.base import Scraper
 
-_TIKHUB_PLATFORMS = {"xiaohongshu", "douyin", "kuaishou"}
+_TIKHUB_PLATFORMS = {"xiaohongshu", "douyin", "kuaishou", "bilibili"}
+_JIZHILE_PLATFORMS = {"wechat_article", "wechat_video"}
 
 
 def detect_platform(url: str) -> str:
@@ -13,16 +13,32 @@ def detect_platform(url: str) -> str:
         return "xiaohongshu"
     if "douyin.com" in u or "iesdouyin" in u:
         return "douyin"
+    if "bilibili.com" in u or "b23.tv" in u:
+        return "bilibili"
+    if "mp.weixin.qq.com" in u or "__biz=" in u:
+        return "wechat_article"
+    if "channels.weixin.qq.com" in u or "finder.video.qq.com" in u:
+        return "wechat_video"
     if "kuaishou.com" in u or "kwai" in u:
         return "kuaishou"
     return "unknown"
 
 
 def get_scraper(platform: str) -> Optional[Scraper]:
-    # 配了 TikHub Key → 三平台统一改走 TikHub 稳定抓取（本地 best-effort 作为代码兜底保留）。
-    if config.TIKHUB_API_KEY and platform in _TIKHUB_PLATFORMS:
+    # 公众号 / 视频号按需求固定走极致了适配层。
+    if platform in _JIZHILE_PLATFORMS:
+        from backend.scrapers.jizhile import JizhileScraper
+        return JizhileScraper(platform)
+
+    # 抖音 / B 站等平台优先走 TikHub；小红书 / 快手保留本地兜底。
+    if platform in {"douyin", "bilibili"}:
         from backend.scrapers.tikhub import TikHubScraper
         return TikHubScraper(platform)
+    if platform in {"xiaohongshu", "kuaishou"}:
+        from backend import config
+        if config.TIKHUB_API_KEY and platform in _TIKHUB_PLATFORMS:
+            from backend.scrapers.tikhub import TikHubScraper
+            return TikHubScraper(platform)
     if platform == "xiaohongshu":
         from backend.scrapers.xiaohongshu import XiaohongshuScraper
         return XiaohongshuScraper()

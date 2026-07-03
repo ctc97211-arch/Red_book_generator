@@ -2,10 +2,11 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "post-rewriter",
-      "runtimeExecutable": ".venv/bin/uvicorn",
-      "runtimeArgs": ["backend.app:app", "--port", "8000", "--reload"],
-      "port": 8000
+      "name": "Red Book Generator",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["scripts/start_web.py"],
+      "port": 8001,
+      "autoPort": false
     }
   ]
 }

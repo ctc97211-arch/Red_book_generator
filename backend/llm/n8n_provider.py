@@ -31,10 +31,27 @@ class N8nProvider(LLMProvider):
     ) -> Dict[str, Any]:
         import httpx  # 延迟导入
 
+        ctx = context or {}
+        options = ctx.get("_generation_options") or {}
+        extracted = ctx.get("extracted") if isinstance(ctx.get("extracted"), dict) else {
+            k: v for k, v in ctx.items() if not k.startswith("_")
+        }
+        workflow = ctx.get("_prompt_task") or "post_rewrite"
         payload = {
+            # Backward-compatible fields for the existing n8n workflow.
             "system": system,
             "user": user,
-            "platform": (context or {}).get("platform", "xiaohongshu"),
+            "platform": ctx.get("platform", "xiaohongshu"),
+            # Current pipeline fields. Newer n8n workflows can read these
+            # directly instead of re-parsing the prompt text.
+            "workflow": workflow,
+            "workflow_version": "2026-07-01-pipeline-v2",
+            "json_mode": json_mode,
+            "extracted": extracted,
+            "options": options,
+            "style_preset": ctx.get("style_preset"),
+            "style_label": ctx.get("style_label"),
+            "target_content_type": options.get("content_type") or ctx.get("platform", "unknown"),
         }
         resp = httpx.post(self.url, json=payload, timeout=self.timeout)
         resp.raise_for_status()

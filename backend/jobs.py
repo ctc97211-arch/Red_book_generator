@@ -37,6 +37,7 @@ def _run(job_id: str, extracted: ExtractedPost, options: Optional[GenerateOption
     try:
         _update(job_id, percent=12, stage="解析输入", message="读取原帖信息、装配 Skill 规范…")
         primary = (provider or config.LLM_PROVIDER or "mock").lower()
+        options = skill_runtime.resolve_extra_prompt(extracted, options, provider)
 
         if primary == "n8n":
             _update(job_id, percent=40, stage="调用 n8n 工作流", message="DeepSeek 创作仿写中…", provider="n8n")

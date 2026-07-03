@@ -1,0 +1,25 @@
+{
+  "pkg": "@lingan/ui",
+  "globalName": "LinganUI",
+  "shape": "package",
+  "buildCmd": "npm run build",
+  "srcDir": "src",
+  "tsconfig": "tsconfig.json",
+  "cssEntry": "dist/styles.css",
+  "runtimeFontPrefixes": [
+    "-apple-system",
+    "BlinkMacSystemFont",
+    "PingFang",
+    "Microsoft YaHei",
+    "Segoe UI",
+    "Helvetica Neue"
+  ],
+  "readmeHeader": ".design-sync/conventions.md",
+  "overrides": {
+    "Field": { "cardMode": "column" },
+    "Input": { "cardMode": "column" },
+    "TagList": { "cardMode": "column" },
+    "Textarea": { "cardMode": "column" },
+    "ProgressSteps": { "cardMode": "column" }
+  }
+}

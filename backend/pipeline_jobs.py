@@ -1,8 +1,10 @@
-"""一键生成流水线：信息抓取 → 文案替换 → 图片生成 → 成品整合。"""
+"""一键生成流水线：信息抓取/编辑信息 → 多次裂变 → 图片生成 → 成品整合。"""
+import copy
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from backend import config, extraction_service, image_service, skill_runtime
 from backend.models import ExtractedPost, GenerateOptions, GeneratedPost
@@ -10,7 +12,8 @@ from backend.models import ExtractedPost, GenerateOptions, GeneratedPost
 PIPELINE_JOBS: Dict[str, Dict[str, Any]] = {}
 _LOCK = threading.Lock()
 
-_STAGE_WEIGHTS = {"extract": 30, "rewrite": 40, "images": 30}
+_STAGE_WEIGHTS = {"extract": 25, "rewrite": 50, "images": 25}
+_MAX_PARALLEL_VARIANTS = 4
 
 
 def _new_stages() -> List[Dict[str, Any]]:
@@ -25,10 +28,10 @@ def _new_stages() -> List[Dict[str, Any]]:
         },
         {
             "id": "rewrite",
-            "name": "文案替换",
+            "name": "裂变生成",
             "status": "pending",
             "percent": 0,
-            "message": "等待 DeepSeek 文案工作流",
+            "message": "等待模型裂变",
             "output": None,
         },
         {
@@ -48,8 +51,30 @@ def get_job(job_id: str) -> Optional[Dict[str, Any]]:
         return _copy_job(job) if job else None
 
 
-def start_job(url: str, options: Optional[GenerateOptions] = None, provider: Optional[str] = None) -> str:
+def has_generated_image_url(url: str) -> bool:
+    """Return True only for image URLs that came from completed pipeline artifacts."""
+    clean_url = (url or "").strip()
+    if not clean_url:
+        return False
+
+    with _LOCK:
+        for job in PIPELINE_JOBS.values():
+            if _artifact_has_image_url(job.get("artifact"), clean_url):
+                return True
+    return False
+
+
+def start_job(
+    url: Optional[str] = None,
+    platform: Optional[str] = None,
+    source_type: Optional[str] = None,
+    options: Optional[GenerateOptions] = None,
+    provider: Optional[str] = None,
+    extracted: Optional[ExtractedPost] = None,
+    variant_count: int = 1,
+) -> str:
     job_id = uuid.uuid4().hex[:12]
+    variant_count = max(1, min(int(variant_count or 1), 10))
     with _LOCK:
         PIPELINE_JOBS[job_id] = {
             "id": job_id,
@@ -60,77 +85,261 @@ def start_job(url: str, options: Optional[GenerateOptions] = None, provider: Opt
             "stages": _new_stages(),
             "artifact": None,
             "error": None,
+            "variant_count": variant_count,
             "created_at": time.time(),
         }
-    thread = threading.Thread(target=_run, args=(job_id, url, options, provider), daemon=True)
+    thread = threading.Thread(
+        target=_run,
+        args=(job_id, url, platform, source_type, extracted, options, provider, variant_count),
+        daemon=True,
+    )
     thread.start()
     return job_id
 
 
-def _run(job_id: str, url: str, options: Optional[GenerateOptions], provider: Optional[str]) -> None:
+def _run(
+    job_id: str,
+    url: Optional[str],
+    platform_hint: Optional[str],
+    source_type: Optional[str],
+    edited_extracted: Optional[ExtractedPost],
+    options: Optional[GenerateOptions],
+    provider: Optional[str],
+    variant_count: int,
+) -> None:
     try:
-        _stage(job_id, "extract", status="running", percent=8, message="正在把链接交给信息抓取工作流…")
-        time.sleep(0.25)
-        extracted = _extract(url)
-        if extracted.needs_manual:
+        if edited_extracted is not None:
+            _stage(job_id, "extract", status="running", percent=30, message="正在读取左下角编辑后的提取信息…")
+        else:
+            _stage(job_id, "extract", status="running", percent=8, message="正在把链接交给信息抓取工作流…")
+        time.sleep(0.2)
+
+        extracted = _extract(url, edited_extracted, platform_hint, source_type)
+        if extracted.needs_manual and not (extracted.title or extracted.body):
             note = (extracted.raw or {}).get("note") or "未抓取到可用于生成的内容"
             raise RuntimeError(note)
+        if not (extracted.title or extracted.body):
+            raise RuntimeError("缺少可用于裂变的内容，请先提取或在左下角手动填写标题/正文。")
+
+        options = skill_runtime.resolve_extra_prompt(extracted, options, provider)
+
         _stage(
             job_id,
             "extract",
             status="done",
             percent=100,
-            message="信息抓取完成",
-            output=_extract_output(extracted),
+            message="提取信息已准备完成",
+            output=_extract_output(extracted, source="edited" if edited_extracted is not None else "crawler"),
         )
 
-        _stage(job_id, "rewrite", status="running", percent=12, message="正在装配 DeepSeek 文案提示词…")
-        time.sleep(0.25)
-        generated, used_provider, fallback_note = _rewrite(extracted, options, provider)
+        variants = _generate_variants_with_images(
+            job_id,
+            extracted,
+            options,
+            provider,
+            variant_count,
+        )
+
         _stage(
             job_id,
             "rewrite",
             status="done",
             percent=100,
-            message=f"文案替换完成，使用 {used_provider}",
-            output=_rewrite_output(generated, fallback_note),
+            message=f"裂变生成完成，共 {variant_count} 条",
+            output=_rewrite_output(variants),
         )
 
-        _stage(job_id, "images", status="running", percent=10, message="正在生成 2-4 张图的提示词与 API 请求…")
-        time.sleep(0.25)
-        image_bundle = image_service.generate_images(generated, extracted, count=4)
-        msg = "图片生成接口已返回结果" if image_bundle.get("api_ready") else "图片 API 待接入，已生成请求参数与占位图位"
+        has_image_error = any(v.get("image_error") for v in variants)
+        has_image_result = any(
+            v.get("image_api_ready") and any(img.get("url") for img in (v.get("images") or []))
+            for v in variants
+        )
+        if has_image_error:
+            msg = "图片生成失败，已保留提示词和占位图"
+        elif has_image_result:
+            msg = "图片生成接口已返回结果"
+        else:
+            msg = "图片 API 待接入，已生成请求参数与占位图位"
         _stage(
             job_id,
             "images",
             status="done",
             percent=100,
             message=msg,
-            output={
-                "mode": image_bundle.get("mode"),
-                "count": len(image_bundle.get("images") or []),
-                "api_ready": image_bundle.get("api_ready"),
-                "error": image_bundle.get("error"),
-            },
+            output=_image_output(variants),
         )
 
-        artifact = _artifact(extracted, generated, image_bundle, used_provider, fallback_note)
+        artifact = _artifact(extracted, variants)
         _finish(job_id, artifact)
     except Exception as exc:
         _fail(job_id, str(exc))
 
 
-def _extract(url: str) -> ExtractedPost:
+def _extract(
+    url: Optional[str],
+    edited_extracted: Optional[ExtractedPost],
+    platform_hint: Optional[str],
+    source_type: Optional[str],
+) -> ExtractedPost:
+    if edited_extracted is not None:
+        update: Dict[str, Any] = {}
+        if url and not edited_extracted.source_url:
+            update["source_url"] = url
+        if edited_extracted.needs_manual and (edited_extracted.title or edited_extracted.body):
+            update["needs_manual"] = False
+        extracted = edited_extracted.model_copy(update=update)
+        return extraction_service.augment_with_video_analysis(
+            extracted,
+            source_url=url or extracted.source_url,
+            platform=platform_hint or extracted.platform,
+            source_type=source_type,
+        )
+
+    if not url:
+        raise RuntimeError("请先粘贴链接，或填写左下角提取信息。")
+
     if config.N8N_EXTRACT_WEBHOOK_URL:
         try:
-            data = _post_json(config.N8N_EXTRACT_WEBHOOK_URL, {"url": url})
+            data = _post_json(
+                config.N8N_EXTRACT_WEBHOOK_URL,
+                {"url": url, "platform": platform_hint, "source_type": source_type},
+            )
             extracted_data = data.get("extracted") if isinstance(data, dict) else data
             if isinstance(extracted_data, dict):
-                return ExtractedPost(**extracted_data)
+                extracted = ExtractedPost(**extracted_data)
+                return extraction_service.augment_with_video_analysis(
+                    extracted,
+                    source_url=url,
+                    platform=platform_hint or extracted.platform,
+                    source_type=source_type,
+                )
         except Exception:
             # TikHub/local scraper remains the fallback so the app still works while n8n is being wired.
             pass
-    return extraction_service.extract_from_url(url)
+    return extraction_service.extract_from_url(
+        url,
+        platform_hint=platform_hint,
+        source_type=source_type,
+    )
+
+
+def _variant_options(options: Optional[GenerateOptions], index: int, total: int) -> GenerateOptions:
+    base = options or GenerateOptions()
+    return base.model_copy(update={"variant_index": index, "variant_total": total})
+
+
+def _generate_variants_with_images(
+    job_id: str,
+    extracted: ExtractedPost,
+    options: Optional[GenerateOptions],
+    provider: Optional[str],
+    variant_count: int,
+) -> List[Dict[str, Any]]:
+    progress_lock = threading.Lock()
+    rewrite_done = 0
+    images_done = 0
+
+    _stage(
+        job_id,
+        "rewrite",
+        status="running",
+        percent=5,
+        message=f"正在并行裂变 {variant_count} 条内容…",
+    )
+    _stage(
+        job_id,
+        "images",
+        status="running",
+        percent=0,
+        message="图片生成会在单条文案完成后立即并行接力…",
+        activate=False,
+    )
+
+    def mark_rewrite_done(index: int) -> None:
+        nonlocal rewrite_done
+        with progress_lock:
+            rewrite_done += 1
+            done = rewrite_done
+        _stage(
+            job_id,
+            "rewrite",
+            status="running",
+            percent=int(done / variant_count * 100),
+            message=f"第 {index}/{variant_count} 条文案完成，正在接力生成图片…",
+        )
+
+    def mark_images_done(index: int) -> None:
+        nonlocal images_done
+        with progress_lock:
+            images_done += 1
+            done = images_done
+            rewrites_complete = rewrite_done >= variant_count
+        _stage(
+            job_id,
+            "images",
+            status="running",
+            percent=max(5, int(done / variant_count * 100)),
+            message=f"第 {index}/{variant_count} 条图片生成完成",
+            activate=rewrites_complete,
+        )
+
+    variants: List[Dict[str, Any]] = []
+    worker_count = min(variant_count, _MAX_PARALLEL_VARIANTS)
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        futures = {
+            executor.submit(
+                _generate_variant_with_images,
+                index,
+                variant_count,
+                extracted,
+                options,
+                provider,
+                mark_rewrite_done,
+                mark_images_done,
+            ): index
+            for index in range(1, variant_count + 1)
+        }
+        for future in as_completed(futures):
+            variants.append(future.result())
+
+    return sorted(variants, key=lambda item: item.get("index") or 0)
+
+
+def _generate_variant_with_images(
+    index: int,
+    variant_count: int,
+    extracted: ExtractedPost,
+    options: Optional[GenerateOptions],
+    provider: Optional[str],
+    on_rewrite_done: Callable[[int], None],
+    on_images_done: Callable[[int], None],
+) -> Dict[str, Any]:
+    generated, used_provider, fallback_note = _rewrite(
+        extracted,
+        _variant_options(options, index, variant_count),
+        provider,
+    )
+    on_rewrite_done(index)
+
+    image_bundle = image_service.generate_images(
+        generated,
+        extracted,
+        count=4,
+        extra_prompt=options.extra_prompt if options else None,
+    )
+    on_images_done(index)
+
+    return {
+        "index": index,
+        "provider": used_provider,
+        "fallback": fallback_note,
+        "copy": generated.model_dump(),
+        "images": image_bundle.get("images") or [],
+        "image_request": image_bundle.get("request"),
+        "image_mode": image_bundle.get("mode"),
+        "image_api_ready": image_bundle.get("api_ready"),
+        "image_error": image_bundle.get("error"),
+    }
 
 
 def _rewrite(
@@ -138,7 +347,7 @@ def _rewrite(
     options: Optional[GenerateOptions],
     provider: Optional[str],
 ) -> tuple[GeneratedPost, str, Optional[str]]:
-    primary = provider or config.LLM_PROVIDER or ("n8n" if config.N8N_REWRITE_WEBHOOK_URL else "deepseek")
+    primary = (provider or config.LLM_PROVIDER or ("n8n" if config.N8N_REWRITE_WEBHOOK_URL else "deepseek")).lower()
     if primary == "deepseek" and not config.DEEPSEEK_API_KEY:
         primary = config.LLM_PROVIDER or "mock"
 
@@ -169,6 +378,7 @@ def _stage(
     percent: int,
     message: str,
     output: Optional[Dict[str, Any]] = None,
+    activate: bool = True,
 ) -> None:
     with _LOCK:
         job = PIPELINE_JOBS.get(job_id)
@@ -179,8 +389,9 @@ def _stage(
                 stage.update({"status": status, "percent": percent, "message": message})
                 if output is not None:
                     stage["output"] = output
-        job["current_stage"] = stage_id
-        job["message"] = message
+        if activate:
+            job["current_stage"] = stage_id
+            job["message"] = message
         job["percent"] = _overall_percent(job["stages"])
 
 
@@ -217,54 +428,89 @@ def _overall_percent(stages: List[Dict[str, Any]]) -> int:
     return min(99, int(total))
 
 
-def _extract_output(extracted: ExtractedPost) -> Dict[str, Any]:
+def _extract_output(extracted: ExtractedPost, source: str) -> Dict[str, Any]:
     metrics = extracted.metrics.model_dump() if extracted.metrics else {}
+    raw = extracted.raw or {}
     return {
+        "source": source,
         "platform": extracted.platform,
         "title": extracted.title,
         "body_preview": extracted.body[:120],
         "tags": extracted.tags,
         "images_count": len(extracted.images or []),
+        "has_video": bool(extracted.video),
+        "video_transcription_status": raw.get("video_transcription_status"),
+        "video_analysis_status": raw.get("video_analysis_status"),
         "author": extracted.author.name if extracted.author else None,
         "metrics": metrics,
     }
 
 
-def _rewrite_output(generated: GeneratedPost, fallback_note: Optional[str]) -> Dict[str, Any]:
+def _rewrite_output(variants: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
-        "title": generated.title,
-        "body": generated.body,
-        "tags": generated.tags,
-        "image_prompts": generated.image_prompts,
-        "fallback": fallback_note,
+        "count": len(variants),
+        "titles": [v.get("copy", {}).get("title", "") for v in variants[:5]],
+        "fallbacks": [v.get("fallback") for v in variants if v.get("fallback")],
     }
 
 
-def _artifact(
-    extracted: ExtractedPost,
-    generated: GeneratedPost,
-    image_bundle: Dict[str, Any],
-    provider: str,
-    fallback_note: Optional[str],
-) -> Dict[str, Any]:
-    tags = " ".join(f"#{tag}" for tag in generated.tags)
-    final_text = f"{generated.title}\n\n{generated.body}\n\n{tags}".strip()
+def _image_output(variants: List[Dict[str, Any]]) -> Dict[str, Any]:
+    errors = [v.get("image_error") for v in variants if v.get("image_error")]
     return {
-        "provider": provider,
-        "fallback": fallback_note,
+        "count": sum(len(v.get("images") or []) for v in variants),
+        "variant_count": len(variants),
+        "api_ready": any(v.get("image_api_ready") for v in variants),
+        "error": "；".join(errors) if errors else None,
+    }
+
+
+def _artifact(extracted: ExtractedPost, variants: List[Dict[str, Any]]) -> Dict[str, Any]:
+    artifact_variants = []
+    for variant in variants:
+        copy_data = variant.get("copy") or {}
+        tags = " ".join(f"#{tag}" for tag in copy_data.get("tags", []))
+        final_text = f"{copy_data.get('title', '')}\n\n{copy_data.get('body', '')}\n\n{tags}".strip()
+        artifact_variants.append({
+            "index": variant.get("index"),
+            "provider": variant.get("provider"),
+            "fallback": variant.get("fallback"),
+            "copy": copy_data,
+            "images": variant.get("images") or [],
+            "image_request": variant.get("image_request"),
+            "image_mode": variant.get("image_mode"),
+            "image_api_ready": variant.get("image_api_ready"),
+            "image_error": variant.get("image_error"),
+            "final_text": final_text,
+        })
+
+    primary = artifact_variants[0] if artifact_variants else {}
+    return {
+        "provider": primary.get("provider"),
+        "fallback": primary.get("fallback"),
         "extracted": extracted.model_dump(),
-        "copy": generated.model_dump(),
-        "images": image_bundle.get("images") or [],
-        "image_request": image_bundle.get("request"),
-        "image_mode": image_bundle.get("mode"),
-        "image_api_ready": image_bundle.get("api_ready"),
-        "final_text": final_text,
+        "copy": primary.get("copy") or {},
+        "images": primary.get("images") or [],
+        "image_request": primary.get("image_request"),
+        "image_mode": primary.get("image_mode"),
+        "image_api_ready": primary.get("image_api_ready"),
+        "final_text": primary.get("final_text") or "",
+        "variant_count": len(artifact_variants),
+        "variants": artifact_variants,
     }
 
 
 def _copy_job(job: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        **job,
-        "stages": [dict(stage) for stage in job.get("stages", [])],
-        "artifact": dict(job["artifact"]) if isinstance(job.get("artifact"), dict) else job.get("artifact"),
-    }
+    return copy.deepcopy(job)
+
+
+def _artifact_has_image_url(artifact: Any, url: str) -> bool:
+    if not isinstance(artifact, dict):
+        return False
+
+    image_items: List[Dict[str, Any]] = []
+    image_items.extend([img for img in (artifact.get("images") or []) if isinstance(img, dict)])
+    for variant in artifact.get("variants") or []:
+        if isinstance(variant, dict):
+            image_items.extend([img for img in (variant.get("images") or []) if isinstance(img, dict)])
+
+    return any((img.get("url") or "").strip() == url for img in image_items)

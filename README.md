@@ -1,7 +1,7 @@
 # 模拟社交平台帖子「仿写生成」系统
 
-把 **小红书 / 抖音 / 快手** 的帖子或视频链接粘贴到网页 → 抓取内容 → 交给大模型分析 →
-生成一条 **风格相似但原创** 的新帖子（一个有吸引力的大标题 + 相似正文 + 话题标签 + 配图建议）。
+把 **小红书 / 抖音 / B 站 / 快手 / 公众号 / 视频号** 的链接粘贴到网页 → 抓取内容 →
+在左下角编辑提取信息 → 交给大模型多次裂变 → 生成多条 **风格相似但原创** 的新内容。
 
 「抽取信息 → 生成内容」这一步由一个 **Skill（单一真源）** 规范结构，网页后端与人工调用共用同一份规范。
 
@@ -9,8 +9,12 @@
 
 ## ✨ 特性
 
-- **整条流水线可跑通**：页面 → 抽取 → LLM → Skill → 生成。
-- **抓取可插拔**：配置 `TIKHUB_API_KEY` 后，小红书/抖音/快手三平台经 **TikHub 聚合 API** 稳定抓取；未配置则回退「小红书 best-effort / 手动粘贴 / 样例」。
+- **整条流水线可跑通**：页面 → 抽取 → 编辑提取信息 → LLM 裂变 → Skill → 生成结果列表。
+- **提取信息可编辑**：抓取到的标题、正文、标签、图片会显示在左下角，用户修改后，后续生成严格以编辑后的内容为准。
+- **裂变生成**：生成按钮改为「开始裂变」，可选择 1-10 次，同一份提取信息会多次调用模型得到多个版本。
+- **生成类型可选**：支持文案、小红书、视频号、公众号、抖音、B 站等类型，提示词会按类型调整结构。
+- **抓取可插拔**：抖音/B 站走 **TikHub**；公众号/视频号走 **极致了/大家啦**；小红书/快手保留 TikHub 优先和本地兜底。
+- **视频音频转写**：小红书等平台检测到视频并拿到可下载视频地址后，可用 ffmpeg 提取音频，再调用可配置的转写 API，把口播写入 `video.transcript` 和正文。
 - **LLM 可切换**：`n8n`（经工作流跑 DeepSeek，默认）/ `deepseek`（本地直连）/ `mock`（免 key 演示）/ `claude`（占位）。
 - **n8n 工作流 + 进度条**：生成交给 n8n webhook 工作流执行，前端以阶段式进度条显示「当前工作内容」；n8n 不可用自动回退本地。
 - **Skill 单一真源**：结构只定义一次，人和程序产出一致。
@@ -57,18 +61,20 @@ uvicorn backend.app:app --reload
 # 打开 http://localhost:8000
 ```
 
-**体验路径**：点「填充样例」→ 点「✨ 生成仿写」→ 右侧出现帖子卡片（标题/正文可直接编辑后一键复制）。
+**体验路径**：点「使用样例」→ 左下角编辑提取信息 → 选择生成类型和裂变次数 → 点「开始裂变」→ 右侧出现多条结果卡片。
 
 ## 🔧 工作原理
 
 ```
-链接  ──▶  scrapers（手动/小红书/…）  ──▶  ExtractedPost
-                                              │
-                       skill_runtime 读取 Skill 的 prompt_template + schema + example
-                                              │
-                                          所选 LLM
-                                              │
-                                          GeneratedPost  ──▶  前端帖子卡片
+链接  ──▶  scrapers（TikHub / 极致了 / 本地兜底）  ──▶  ExtractedPost
+                                                         │
+                                      左下角编辑区修改 ExtractedPost
+                                                         │
+                         skill_runtime 读取 Skill 的 prompt_template + schema + example
+                                                         │
+                                                所选 LLM 多次裂变
+                                                         │
+                                      GeneratedPost[]  ──▶  前端结果列表
 ```
 
 ### 「单一真源」是什么意思
@@ -105,9 +111,12 @@ uvicorn backend.app:app --reload
 | GET | `/api/health` | 健康检查，返回 `llm_provider` 与 `n8n_enabled` |
 | GET | `/api/sample` | 返回样例抽取数据 |
 | POST | `/api/extract` | `{url?, manual?:{title,body,tags,platform}}` → `ExtractedPost`（失败 `needs_manual=true`）|
+| POST | `/api/video/analyze` | `{video_url, source_url?, platform?, mime_type?}` → `ExtractedPost`（Gemini 视频理解）|
 | POST | `/api/generate` | `{extracted, options?:{tone,length}}` → `GeneratedPost`（同步，一次返回）|
 | POST | `/api/run` | `{extracted, options?, provider?}` → `{jobId}`（带进度的异步生成）|
 | GET | `/api/jobs/{id}` | 轮询进度：`{status, percent, stage, message, provider, fallback, result}` |
+| POST | `/api/pipeline/run` | `{url?, extracted?, options?, provider?, variant_count}` → `{jobId}`（可跳过抓取，直接用编辑后的提取信息裂变）|
+| GET | `/api/pipeline/jobs/{id}` | 轮询裂变进度，完成后返回 `{artifact:{variants:[...]}}` |
 
 ```bash
 # 例：直接对一段文案生成
@@ -126,7 +135,7 @@ curl -s localhost:8000/api/generate -H 'Content-Type: application/json' -d '{
 
 ## 🕷 真实抓取
 
-### 方案 A（推荐）：TikHub 聚合 API —— 已接入，开箱即用
+### 方案 A：TikHub 聚合 API —— 抖音 / B 站 / 小红书 / 快手
 
 在 [`https://user.tikhub.io`](https://user.tikhub.io) 申请 Key，写入 `.env`：
 
@@ -135,19 +144,102 @@ TIKHUB_API_KEY=你的key
 # TIKHUB_BASE_URL=https://api.tikhub.io   # 中国大陆可改 https://api.tikhub.dev
 ```
 
-配好后，`scrapers/factory.py` 会让 **小红书 / 抖音 / 快手** 三平台自动改走
+配好后，`scrapers/factory.py` 会让 **抖音 / B 站** 固定走 TikHub，让 **小红书 / 快手** 优先走
 [`backend/scrapers/tikhub.py`](backend/scrapers/tikhub.py)（无需登录 Cookie、自带反爬适配）。
-直接把分享文案/链接粘进网页即可，抓取层归一化为 `ExtractedPost`。各平台链路（均已实测）：
+直接把分享文案/链接粘进网页即可，抓取层归一化为 `ExtractedPost`。当前用到的链路：
 
 | 平台 | 端点 |
 | --- | --- |
 | 小红书 | `web/get_note_id_and_xsec_token` → `web/get_note_info_v7` |
 | 抖音 | `web/fetch_one_video_by_share_url` |
 | 快手 | `web/fetch_one_video_by_url` |
+| B 站 | `web/fetch_one_video`（BV 号）/ `web/fetch_video_play_info`（URL 兜底） |
 
-> 解析对字段做了多重兜底，并把完整返回存进 `ExtractedPost.raw.data`；任何失败都优雅回退到「手动粘贴」，流水线不中断。
+### 方案 B：极致了 / 大家啦 API —— 公众号 / 视频号
 
-### 方案 B：自建 Playwright 抓取（无 TikHub 时）
+公众号和视频号按路由走 [`backend/scrapers/jizhile.py`](backend/scrapers/jizhile.py)。由于极致了不同套餐的
+接口路径、key 字段、附加码可能不同，本项目把端点做成 `.env` 配置：
+
+```bash
+JIZHILE_API_KEY=你的key或附加码
+JIZHILE_BASE_URL=https://www.dajiala.com
+JIZHILE_HTTP_METHOD=POST
+JIZHILE_PAYLOAD_STYLE=form
+JIZHILE_API_KEY_FIELD=key
+JIZHILE_VERIFYCODE=如果设置了附加码就填
+JIZHILE_OFFICIAL_ACCOUNT_ENDPOINT=你的公众号接口路径或完整URL
+JIZHILE_VIDEO_ACCOUNT_ENDPOINT=/fbmain/monitor/v3/wxvideo
+```
+
+视频号 D3 接口请求地址是 `POST https://www.dajiala.com/fbmain/monitor/v3/wxvideo`，参数为
+`object_id`、可选 `object_nonce_id`、固定 `type=3`、`key`，如果设置了附加码还要传 `verifycode`。
+普通视频号分享链接如果不包含 `object_id`，这个接口无法直接调用，需要先通过其他接口换取视频唯一 id。
+
+未配置时，前端会在提取信息阶段明确提示需要配置极致了接口，不会伪装成抓取成功。
+
+> 解析对字段做了多重兜底，并把完整返回存进 `ExtractedPost.raw.data`；任何失败都优雅回退到「手动补全」，流水线不中断。
+
+### 方案 C：Gemini 视频理解 —— 视频 URL 转 base64 后分析
+
+如果配置 `GEMINI_API_KEY`，后端会提供：
+
+```http
+POST /api/video/analyze
+```
+
+请求体：
+
+```json
+{
+  "video_url": "https://example.com/demo.mp4",
+  "source_url": "https://example.com/post",
+  "platform": "video",
+  "mime_type": "video/mp4"
+}
+```
+
+Gemini 会同时理解视频音频、字幕、画面、场景和屏幕文字，后端再归一化为 `ExtractedPost`。
+实现方式参考 n8n 的 `3.5flash视频逆向.json`：后端先把可下载的视频 URL 临时读取成 bytes，
+再按 Gemini `generateContent` 的 `contents[0].parts = inline_data(video base64) + text(prompt)` 格式请求模型。
+当用户在 `/api/extract` 粘贴 YouTube URL 或直接视频文件 URL（如 `.mp4` / `.mov` / `.webm`）时，也会自动尝试 Gemini 视频理解。
+
+如果使用 Jarvis 网关示例：
+
+```bash
+GEMINI_API_BASE_URL=https://own-jarvis-api.com
+GEMINI_API_KEY_HEADER=Authorization
+GEMINI_VIDEO_MODEL=gemini-3.5-flash
+```
+
+> 普通平台分享页不一定是视频文件 URL；如果后端无法直接下载视频文件，仍需要平台解析器先拿到真实视频地址。
+
+### 方案 D：视频音频转写 —— 视频 URL → 音频 → 文字
+
+如果小红书/TikHub 抓取结果里包含 `video.url`，后端会检测这是视频笔记。配置音频转写后，流程是：
+
+```
+平台帖子链接 → 抓取 ExtractedPost.video.url → 下载视频 → ffmpeg 抽取 audio.mp3 → 调用转写 API → 写入 video.transcript
+```
+
+需要先安装 `ffmpeg`，或者在 `.env` 指定 `FFMPEG_BIN`：
+
+```bash
+AUDIO_TRANSCRIPTION_API_URL=
+AUDIO_TRANSCRIPTION_API_KEY=
+AUDIO_TRANSCRIPTION_API_KEY_HEADER=Authorization
+AUDIO_TRANSCRIPTION_MODEL=
+AUDIO_TRANSCRIPTION_LANGUAGE=zh
+AUDIO_TRANSCRIPTION_AUTO_EXTRACT=true
+FFMPEG_BIN=
+```
+
+默认按 OpenAI-compatible multipart 方式请求转写接口：`file=<audio.mp3>`，以及可选的
+`model`、`language`、`response_format` 字段。你后面给具体 API Key 和接口地址后，只需要补 `.env` 并重启 FastAPI。
+
+如果未配置转写 API，后端不会伪造结果，会在 `ExtractedPost.raw.note` 和
+`video_transcription_status` 里明确标记“未配置”或具体失败原因。
+
+### 方案 E：自建 Playwright 抓取（无聚合 API 时）
 
 不配 TikHub 时，小红书走内置 best-effort（无登录态多半回退手动），抖音/快手为占位。要自建稳定抓取：
 

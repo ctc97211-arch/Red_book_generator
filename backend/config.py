@@ -30,11 +30,40 @@ N8N_TIMEOUT = float(os.getenv("N8N_TIMEOUT", "90"))
 N8N_EXTRACT_WEBHOOK_URL = os.getenv("N8N_EXTRACT_WEBHOOK_URL", "")
 N8N_REWRITE_WEBHOOK_URL = os.getenv("N8N_REWRITE_WEBHOOK_URL", N8N_WEBHOOK_URL)
 N8N_IMAGE_WEBHOOK_URL = os.getenv("N8N_IMAGE_WEBHOOK_URL", "")
+N8N_VIDEO_WEBHOOK_URL = os.getenv("N8N_VIDEO_WEBHOOK_URL", "")
 
 # 图片生成模型接口预留：POST JSON，返回 {images:[{url,prompt}]} 或 {images:["https://..."]}。
 IMAGE_GENERATION_API_URL = os.getenv("IMAGE_GENERATION_API_URL", "")
 IMAGE_GENERATION_API_KEY = os.getenv("IMAGE_GENERATION_API_KEY", "")
+IMAGE_GENERATION_MODEL = os.getenv("IMAGE_GENERATION_MODEL", "gpt-image-1")
+IMAGE_GENERATION_SIZE = os.getenv("IMAGE_GENERATION_SIZE", "1024x1536")
+IMAGE_GENERATION_QUALITY = os.getenv("IMAGE_GENERATION_QUALITY", "medium")
 IMAGE_GENERATION_TIMEOUT = float(os.getenv("IMAGE_GENERATION_TIMEOUT", "120"))
+
+# Gemini 视频理解：直接分析可访问的视频 URL / YouTube URL，输出结构化抓取信息。
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_API_BASE_URL = os.getenv("GEMINI_API_BASE_URL", "https://generativelanguage.googleapis.com")
+GEMINI_API_KEY_HEADER = os.getenv("GEMINI_API_KEY_HEADER", "x-goog-api-key")
+GEMINI_VIDEO_MODEL = os.getenv("GEMINI_VIDEO_MODEL", "gemini-3.5-flash")
+GEMINI_VIDEO_TIMEOUT = float(os.getenv("GEMINI_VIDEO_TIMEOUT", "180"))
+GEMINI_VIDEO_DEFAULT_MIME_TYPE = os.getenv("GEMINI_VIDEO_DEFAULT_MIME_TYPE", "video/mp4")
+GEMINI_VIDEO_AUTO_EXTRACT = os.getenv("GEMINI_VIDEO_AUTO_EXTRACT", "true").lower() in {"1", "true", "yes", "on"}
+GEMINI_VIDEO_MAX_MB = float(os.getenv("GEMINI_VIDEO_MAX_MB", "80"))
+
+# 视频音频转写：先用 ffmpeg 从视频提取音频，再调用 OpenAI-compatible / multipart ASR API。
+AUDIO_TRANSCRIPTION_API_URL = os.getenv("AUDIO_TRANSCRIPTION_API_URL", "")
+AUDIO_TRANSCRIPTION_API_KEY = os.getenv("AUDIO_TRANSCRIPTION_API_KEY", "")
+AUDIO_TRANSCRIPTION_API_KEY_HEADER = os.getenv("AUDIO_TRANSCRIPTION_API_KEY_HEADER", "Authorization")
+AUDIO_TRANSCRIPTION_MODEL = os.getenv("AUDIO_TRANSCRIPTION_MODEL", "")
+AUDIO_TRANSCRIPTION_LANGUAGE = os.getenv("AUDIO_TRANSCRIPTION_LANGUAGE", "zh")
+AUDIO_TRANSCRIPTION_RESPONSE_FORMAT = os.getenv("AUDIO_TRANSCRIPTION_RESPONSE_FORMAT", "json")
+AUDIO_TRANSCRIPTION_FILE_FIELD = os.getenv("AUDIO_TRANSCRIPTION_FILE_FIELD", "file")
+AUDIO_TRANSCRIPTION_TIMEOUT = float(os.getenv("AUDIO_TRANSCRIPTION_TIMEOUT", "180"))
+AUDIO_TRANSCRIPTION_MAX_MB = float(os.getenv("AUDIO_TRANSCRIPTION_MAX_MB", "80"))
+AUDIO_TRANSCRIPTION_AUTO_EXTRACT = os.getenv("AUDIO_TRANSCRIPTION_AUTO_EXTRACT", "true").lower() in {"1", "true", "yes", "on"}
+AUDIO_TRANSCRIPTION_SAMPLE_RATE = int(os.getenv("AUDIO_TRANSCRIPTION_SAMPLE_RATE", "16000"))
+AUDIO_TRANSCRIPTION_BITRATE = os.getenv("AUDIO_TRANSCRIPTION_BITRATE", "64k")
+FFMPEG_BIN = os.getenv("FFMPEG_BIN", "")
 
 # ---------- Skill（单一真源）路径 ----------
 SKILL_DIR = PROJECT_ROOT / ".claude" / "skills" / "social-post-clone"
@@ -49,6 +78,30 @@ XHS_COOKIE = os.getenv("XHS_COOKIE", "")
 TIKHUB_API_KEY = os.getenv("TIKHUB_API_KEY", "")
 TIKHUB_BASE_URL = os.getenv("TIKHUB_BASE_URL", "https://api.tikhub.io")
 TIKHUB_TIMEOUT = float(os.getenv("TIKHUB_TIMEOUT", "30"))
+TIKHUB_BILIBILI_ENDPOINT = os.getenv(
+    "TIKHUB_BILIBILI_ENDPOINT",
+    "/api/v1/bilibili/web/fetch_one_video",
+)
+TIKHUB_BILIBILI_URL_ENDPOINT = os.getenv(
+    "TIKHUB_BILIBILI_URL_ENDPOINT",
+    "/api/v1/bilibili/web/fetch_video_play_info",
+)
+
+# ---------- 极致了 / 大家啦（公众号、视频号抓取 API）----------
+# 极致了接口的账号、附加码、端点权限可能因套餐不同而不同，所以这里做成可配置适配层。
+JIZHILE_API_KEY = os.getenv("JIZHILE_API_KEY", "")
+JIZHILE_BASE_URL = os.getenv("JIZHILE_BASE_URL", "https://www.dajiala.com")
+JIZHILE_TIMEOUT = float(os.getenv("JIZHILE_TIMEOUT", "30"))
+JIZHILE_HTTP_METHOD = os.getenv("JIZHILE_HTTP_METHOD", "POST").upper()
+JIZHILE_PAYLOAD_STYLE = os.getenv("JIZHILE_PAYLOAD_STYLE", "form").lower()  # form | json
+JIZHILE_API_KEY_FIELD = os.getenv("JIZHILE_API_KEY_FIELD", "key")
+JIZHILE_API_KEY_HEADER = os.getenv("JIZHILE_API_KEY_HEADER", "")
+JIZHILE_VERIFYCODE = os.getenv("JIZHILE_VERIFYCODE", "")
+JIZHILE_OFFICIAL_ACCOUNT_ENDPOINT = os.getenv("JIZHILE_OFFICIAL_ACCOUNT_ENDPOINT", "")
+JIZHILE_VIDEO_ACCOUNT_ENDPOINT = (
+    os.getenv("JIZHILE_VIDEO_ACCOUNT_ENDPOINT")
+    or "/fbmain/monitor/v3/wxvideo"
+)
 
 # ---------- 静态资源 ----------
 FRONTEND_DIR = PROJECT_ROOT / "frontend"

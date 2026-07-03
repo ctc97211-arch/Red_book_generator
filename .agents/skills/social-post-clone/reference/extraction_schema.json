@@ -1,14 +1,14 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "ExtractedPost",
-  "description": "归一化的社媒帖子抽取结果（小红书/抖音/快手）。与 backend/models.py 的 ExtractedPost 一一对应。",
+  "description": "归一化的社媒帖子/内容抽取结果（小红书/抖音/快手/B站/公众号/视频号）。与 backend/models.py 的 ExtractedPost 一一对应。",
   "type": "object",
   "required": ["platform", "title", "body"],
   "additionalProperties": true,
   "properties": {
     "platform": {
       "type": "string",
-      "enum": ["xiaohongshu", "douyin", "kuaishou", "unknown"],
+      "enum": ["xiaohongshu", "douyin", "kuaishou", "bilibili", "wechat_article", "wechat_video", "video", "unknown"],
       "description": "来源平台"
     },
     "source_url": { "type": "string", "description": "原始链接" },
@@ -34,6 +34,7 @@
     "video": {
       "type": "object",
       "properties": {
+        "url": { "type": "string", "description": "可下载或可分析的视频 URL" },
         "cover": { "type": "string", "description": "封面图 URL" },
         "duration": { "type": "number", "description": "时长（秒）" },
         "transcript": { "type": "string", "description": "视频口播 / 字幕文字（如有）" }

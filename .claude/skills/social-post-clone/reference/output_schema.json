@@ -8,7 +8,7 @@
   "properties": {
     "platform": {
       "type": "string",
-      "enum": ["xiaohongshu", "douyin", "kuaishou", "unknown"]
+      "enum": ["xiaohongshu", "douyin", "kuaishou", "bilibili", "wechat_article", "wechat_video", "unknown"]
     },
     "title": {
       "type": "string",

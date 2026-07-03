@@ -6,7 +6,9 @@ GeneratedPost  ←→ output_schema.json     （Skill 仿写产出）
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 
-# 平台取值："xiaohongshu" | "douyin" | "kuaishou" | "unknown"
+# 平台取值：
+# "xiaohongshu" | "douyin" | "kuaishou" | "bilibili" |
+# "wechat_article" | "wechat_video" | "unknown"
 
 
 class Author(BaseModel):
@@ -15,6 +17,7 @@ class Author(BaseModel):
 
 
 class VideoInfo(BaseModel):
+    url: Optional[str] = None
     cover: Optional[str] = None
     duration: Optional[float] = None
     transcript: Optional[str] = None  # 视频口播 / 字幕文字
@@ -68,11 +71,28 @@ class ManualInput(BaseModel):
 class ExtractRequest(BaseModel):
     url: Optional[str] = None
     manual: Optional[ManualInput] = None
+    platform: Optional[str] = None       # 用户识别：指定链接平台，auto/空值则后端按域名默认识别
+    source_type: Optional[str] = None    # 用户识别：auto | note | video | article
+
+
+class VideoAnalyzeRequest(BaseModel):
+    """Gemini 视频理解入口：直接分析可访问的视频 URL / YouTube URL。"""
+    video_url: str
+    source_url: Optional[str] = None
+    platform: Optional[str] = None
+    mime_type: Optional[str] = None
 
 
 class GenerateOptions(BaseModel):
     tone: Optional[str] = None             # 语气：如「真诚种草」「专业」「搞笑」
     length: Optional[str] = None           # 篇幅：short | medium | long
+    content_type: Optional[str] = None     # 生成类型：copy | video_account | official_account | xiaohongshu 等
+    extra_prompt_mode: Optional[str] = None  # 额外提示词模式：style | custom | none
+    style_preset: Optional[str] = None       # 用户选择的生成风格，由后端转成隐藏额外提示词
+    custom_extra_prompt: Optional[str] = None  # 用户手写的额外提示词
+    extra_prompt: Optional[str] = None       # 后端解析后的隐藏额外提示词，传给文案和图片模型
+    variant_index: Optional[int] = None    # 裂变内部字段：第几条
+    variant_total: Optional[int] = None    # 裂变内部字段：总条数
 
 
 class GenerateRequest(BaseModel):
@@ -88,7 +108,11 @@ class RunRequest(BaseModel):
 
 
 class PipelineRunRequest(BaseModel):
-    """一键流水线请求：url → 抓取 → 文案 → 图片 → 成品。"""
-    url: str
+    """一键流水线请求：url/extracted → 抓取或采用编辑信息 → 多次裂变 → 图片 → 成品。"""
+    url: Optional[str] = None
+    extracted: Optional[ExtractedPost] = None
+    platform: Optional[str] = None
+    source_type: Optional[str] = None
     options: Optional[GenerateOptions] = None
     provider: Optional[str] = None
+    variant_count: int = Field(default=1, ge=1, le=10)

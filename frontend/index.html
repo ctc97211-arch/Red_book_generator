@@ -3,136 +3,342 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>帖子仿写生成器 · 小红书/抖音/快手</title>
+  <title>帖子裂变生成器 · 小红书/抖音/B站/公众号/视频号</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">✨</span>
-      <div>
-        <h1>帖子仿写生成器</h1>
-        <p class="sub">粘贴链接 → 信息抓取 → 文案替换 → 图片生成 → 图文成品</p>
-      </div>
+  <!-- 持续动态背景：色斑漂浮 + 网格平移 + 星光闪烁 -->
+  <div class="bg">
+    <div class="bg-base"></div>
+    <div class="bg-orbs">
+      <div class="orb orb-a"></div>
+      <div class="orb orb-b"></div>
+      <div class="orb orb-c"></div>
     </div>
-    <span id="providerBadge" class="badge">LLM: …</span>
-  </header>
+    <div class="bg-grid"></div>
+    <div id="twinkles" class="bg-twinkles"></div>
+  </div>
 
-  <main class="layout">
-    <!-- 左：一键输入 -->
-    <section class="col">
-      <div class="card">
-        <div class="card-h"><span class="step">1</span> 粘贴链接 · 一键生成</div>
-        <div class="row">
-          <input id="url" type="text" placeholder="粘贴 小红书 / 抖音 / 快手 帖子或视频链接…" />
-          <button id="generateBtn" class="btn primary">开始生成</button>
+  <div class="app">
+    <!-- 左侧：输入面板 -->
+    <aside class="panel">
+      <div class="brand">
+        <div class="brand-logo"><span></span></div>
+        <div class="brand-name">帖子裂变生成器</div>
+      </div>
+      <p class="brand-desc">贴上你喜欢的链接，剩下的交给它——读懂、改写、配图，全程可见。</p>
+      <span id="providerBadge" class="badge">LLM: …</span>
+
+      <div class="section-label">内容链接</div>
+      <div class="link-input">
+        <span class="link-dot"></span>
+        <input id="url" type="text" placeholder="粘贴一个内容链接…" />
+      </div>
+      <div class="opt-grid source-grid">
+        <label class="field">
+          <span>链接平台</span>
+          <select id="sourcePlatform">
+            <option value="auto">自动识别</option>
+            <option value="xiaohongshu">小红书</option>
+            <option value="douyin">抖音</option>
+            <option value="bilibili">B站</option>
+            <option value="kuaishou">快手</option>
+            <option value="wechat_article">公众号</option>
+            <option value="wechat_video">视频号</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>链接内容</span>
+          <select id="sourceType">
+            <option value="auto">自动判断</option>
+            <option value="note">图文笔记</option>
+            <option value="video">视频内容</option>
+            <option value="article">公众号文章</option>
+          </select>
+        </label>
+      </div>
+      <div class="link-actions">
+        <button id="extractBtn" class="link-btn primary">提取信息</button>
+        <button id="sampleBtn" class="link-btn ghost">或试试一个示例 →</button>
+      </div>
+      <div id="extractProgress" class="extract-progress" aria-live="polite" hidden>
+        <div class="extract-progress-head">
+          <div>
+            <div id="extractProgressTitle" class="extract-progress-title">正在提取信息</div>
+            <p id="extractProgressText" class="extract-progress-text">正在打开链接，请稍等。</p>
+          </div>
+          <span id="extractProgressPercent" class="extract-progress-percent">0%</span>
         </div>
-        <div class="row gap">
-          <button id="sampleBtn" class="btn ghost">使用样例链接</button>
-          <span class="hint">系统会自动完成抓取、文案替换、图片生成请求和成品整合。</span>
+        <div class="extract-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="extractProgressFill" class="extract-progress-fill"></div>
         </div>
-        <div class="options">
-          <label class="field inline">
-            <span>语气</span>
-            <select id="tone">
-              <option value="">默认</option>
-              <option value="真诚种草">真诚种草</option>
-              <option value="专业测评">专业测评</option>
-              <option value="轻松搞笑">轻松搞笑</option>
-              <option value="情绪共鸣">情绪共鸣</option>
+        <div class="extract-progress-dots" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+      </div>
+
+      <div class="section-label">生成设置</div>
+      <div class="opt-grid">
+        <label class="field">
+          <span>生成类型</span>
+          <select id="contentType">
+            <option value="copy">文案</option>
+            <option value="xiaohongshu">小红书</option>
+            <option value="video_account">视频号</option>
+            <option value="official_account">公众号</option>
+            <option value="douyin">抖音</option>
+            <option value="bilibili">B站</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>裂变次数</span>
+          <input id="variantCount" type="number" min="1" max="10" value="3" />
+        </label>
+        <label class="field">
+          <span>语气</span>
+          <select id="tone">
+            <option value="">默认</option>
+            <option value="真诚种草">真诚种草</option>
+            <option value="专业测评">专业测评</option>
+            <option value="轻松搞笑">轻松搞笑</option>
+            <option value="情绪共鸣">情绪共鸣</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>篇幅</span>
+          <select id="length">
+            <option value="">默认</option>
+            <option value="short">短</option>
+            <option value="medium">中</option>
+            <option value="long">长</option>
+          </select>
+        </label>
+      </div>
+
+      <details class="editor-fold">
+        <summary>提取信息 · 可编辑</summary>
+        <p id="editorStatus" class="fold-hint">还没有提取信息。你也可以直接手动填写标题和正文后裂变。</p>
+        <div class="opt-grid">
+          <label class="field">
+            <span>平台</span>
+            <select id="editPlatform">
+              <option value="unknown">未知</option>
+              <option value="xiaohongshu">小红书</option>
+              <option value="douyin">抖音</option>
+              <option value="bilibili">B站</option>
+              <option value="kuaishou">快手</option>
+              <option value="wechat_article">公众号</option>
+              <option value="wechat_video">视频号</option>
             </select>
           </label>
-          <label class="field inline">
-            <span>篇幅</span>
-            <select id="length">
-              <option value="">默认</option>
-              <option value="short">短</option>
-              <option value="medium">中</option>
-              <option value="long">长</option>
-            </select>
+          <label class="field">
+            <span>作者</span>
+            <input id="editAuthor" type="text" placeholder="可选" />
           </label>
         </div>
-      </div>
+        <label class="field">
+          <span>标题</span>
+          <input id="editTitle" type="text" placeholder="提取到的标题会出现在这里" />
+        </label>
+        <label class="field">
+          <span>正文</span>
+          <textarea id="editBody" rows="6" placeholder="提取到的正文/口播/文章摘要会出现在这里"></textarea>
+        </label>
+        <label class="field">
+          <span>标签</span>
+          <input id="editTags" type="text" placeholder="用逗号、空格或 # 分隔，例如 租房, 好物, 干货" />
+        </label>
+      </details>
 
-      <div class="card workflow-note">
-        <div class="card-h"><span class="step">2</span> 三段工作流</div>
-        <div class="flow-mini">
-          <span>信息抓取</span>
-          <span>文案替换</span>
-          <span>图片生成</span>
+      <details class="editor-fold">
+        <summary>额外提示词</summary>
+        <label class="field">
+          <span>生成风格</span>
+          <select id="extraPromptMode">
+            <option value="none">不使用额外提示</option>
+            <option value="xhs_hot">小红书爆款种草</option>
+            <option value="professional_review">专业测评</option>
+            <option value="emotional_resonance">情绪共鸣</option>
+            <option value="direct_conversion">强转化种草</option>
+            <option value="storytelling">故事化表达</option>
+            <option value="custom">自己撰写提示词</option>
+          </select>
+        </label>
+        <label id="customPromptWrap" class="field" hidden>
+          <span>自定义提示词</span>
+          <textarea id="customExtraPrompt" rows="4" placeholder="例如：标题更像小红书爆款，但正文要理性克制；图片要偏高级生活方式，不要夸张促销感。"></textarea>
+        </label>
+        <p class="fold-hint">选择生成风格时，后台会根据提取内容生成隐藏提示词；选择自己撰写时，会直接使用这里填写的提示词。</p>
+      </details>
+
+      <!-- 吉祥物：随阶段换灯光颜色，持续漂浮 -->
+      <div class="panel-spacer">
+        <div id="mascot" class="mascot" style="--accent:#7fc8ff">
+          <div class="ms-glow"></div>
+          <div class="ms-antenna"></div>
+          <div class="ms-tip"></div>
+          <div class="ms-head"></div>
+          <div class="ms-shine"></div>
+          <div class="ms-visor"><div class="ms-eye"></div></div>
+          <div class="ms-arm ms-arm-l1"></div>
+          <div class="ms-arm ms-arm-l2"></div>
+          <div class="ms-arm ms-arm-r1"></div>
+          <div class="ms-arm ms-arm-r2"></div>
         </div>
-        <p class="hint">文案继续用 DeepSeek；图片阶段已预留 n8n / 图片模型 API，接上后会直接返回图片 URL。</p>
       </div>
-    </section>
 
-    <!-- 右：流水线进度 + 成品 -->
-    <section class="col">
-      <div id="workflowPanel" class="card workflow-panel">
-        <div class="card-h"><span class="dot-step">●</span> 工作流进度 <small id="overallPercent">0%</small></div>
-        <div id="workflowMessage" class="prog-msg">粘贴链接后开始生成。</div>
-        <div class="workflow-steps" id="workflowSteps">
-          <article class="workflow-card" data-stage="extract">
-            <div class="workflow-card-h">
-              <strong>信息抓取</strong>
-              <span class="workflow-pct">0%</span>
-            </div>
-            <div class="prog-track"><div class="prog-fill"></div></div>
-            <p class="workflow-msg">等待链接进入抓取工作流</p>
-            <div class="workflow-output">待开始</div>
-          </article>
-          <article class="workflow-card" data-stage="rewrite">
-            <div class="workflow-card-h">
-              <strong>文案替换</strong>
-              <span class="workflow-pct">0%</span>
-            </div>
-            <div class="prog-track"><div class="prog-fill"></div></div>
-            <p class="workflow-msg">等待 DeepSeek 文案工作流</p>
-            <div class="workflow-output">待开始</div>
-          </article>
-          <article class="workflow-card" data-stage="images">
-            <div class="workflow-card-h">
-              <strong>图片生成</strong>
-              <span class="workflow-pct">0%</span>
-            </div>
-            <div class="prog-track"><div class="prog-fill"></div></div>
-            <p class="workflow-msg">等待图片生成接口</p>
-            <div class="workflow-output">待开始</div>
-          </article>
+      <button id="fissionBtn" class="cta">一键出稿</button>
+      <button id="resetBtn" class="reset-btn" hidden>清空，重新开始</button>
+      <p class="panel-foot">生成内容由你把控，可自由修改后再使用。</p>
+    </aside>
+
+    <!-- 右侧：创作进度 / 结果 -->
+    <section class="stage">
+      <div class="stage-head">
+        <div class="stage-head-left">
+          <div class="stage-toprow">
+            <span class="stage-label">创作进度</span>
+            <span id="liveBadge" class="live-badge" hidden>
+              <span class="live-dot"></span>
+              <span class="live-text">LIVE · T+<span id="elapsed">0.0</span>s</span>
+            </span>
+          </div>
+          <h1 id="headline" class="headline">准备好了吗</h1>
+          <p id="subline" class="subline">贴上链接，点一下开始，全程都看得见</p>
+        </div>
+        <div class="ring">
+          <div class="ring-r1"></div>
+          <div class="ring-r2"></div>
+          <div class="ring-r3"></div>
+          <div class="ring-center">
+            <div class="ring-line"><span id="overallPercent" class="ring-num">0</span><span class="ring-sign">%</span></div>
+            <div class="ring-label">OVERALL</div>
+          </div>
+        </div>
+      </div>
+      <div class="overall-track"><div id="overallFill" class="overall-fill"></div></div>
+
+      <!-- 阶段 1：读取内容 -->
+      <div id="stageRead" class="macro macro-read" hidden>
+        <div class="read-main card-pulse">
+          <div class="card-head">
+            <span class="cnum">1</span>
+            <span class="cname">读取内容</span>
+            <span class="pill pill-run">进行中</span>
+          </div>
+          <div id="readLog" class="term"></div>
+        </div>
+        <div class="read-side">
+          <div class="src-label">SOURCE PAGE</div>
+          <div class="src-preview">
+            <div class="src-hero"></div>
+            <div class="src-line"></div>
+            <div class="src-line w88"></div>
+            <div class="src-line w72"></div>
+            <div class="src-line w80"></div>
+            <div class="src-scan"></div>
+          </div>
         </div>
       </div>
 
-      <div id="resultPanel" class="card final-card" hidden>
-        <div class="card-h"><span class="step">3</span> 最终成品 · 滚动图片 + 文案</div>
+      <!-- 阶段 2：整理要点 -->
+      <div id="stageOrg" class="macro macro-org card-pulse" hidden>
+        <div class="card-head">
+          <span class="cnum">2</span>
+          <span class="cname">整理要点</span>
+          <span id="chipCount" class="chip-count">已提取 0 个关键词</span>
+        </div>
+        <div id="chipCloud" class="chip-cloud"></div>
+      </div>
+
+      <!-- 阶段 3+4：编写文案 + 生成配图（并行） -->
+      <div id="stageGen" class="macro macro-gen" hidden>
+        <div id="writeCard" class="gen-card">
+          <div class="card-head">
+            <span class="cnum">3</span>
+            <span class="cname">编写文案</span>
+            <span id="writePill" class="pill pill-run">进行中</span>
+          </div>
+          <div id="writeText" class="write-text"></div>
+          <div id="writeOutline" class="outline"></div>
+          <div class="write-meta">
+            <span id="typedCount" class="m-cyan">0 字</span>
+            <span id="tokps" class="m-gold">— tok/s</span>
+            <span id="writeStatus" class="m-dim">语气校准中…</span>
+          </div>
+          <div class="gen-foot">
+            <div class="gen-bar"><div id="writeFill" class="gen-fill"></div></div>
+            <span id="writeNum" class="gen-num">0<small>%</small></span>
+          </div>
+        </div>
+
+        <div id="imageCard" class="gen-card wide">
+          <div class="card-head">
+            <span class="cnum">4</span>
+            <span class="cname">生成配图</span>
+            <span id="imgPill" class="pill pill-run">进行中</span>
+          </div>
+          <div class="img-status">
+            <span id="imgStage" class="m-cyan">⟳ 并行去噪 ×4</span>
+            <span id="imgIts" class="m-dim">0.0 it/s</span>
+            <span id="imgEta" class="m-dim">剩余~0s</span>
+            <span id="imgDone" class="m-gold">完成 0/4</span>
+          </div>
+          <div class="img-pipe"><div class="img-pipe-band"></div></div>
+          <div id="imgTiles" class="img-tiles"></div>
+          <div id="imgFeed" class="term term-sm"></div>
+          <div class="gen-foot">
+            <div class="gen-bar"><div id="imgFill" class="gen-fill"></div></div>
+            <span id="imgNum" class="gen-num">0<small>%</small></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 运行中底部技术流水条 -->
+      <div id="streamBar" class="stream" hidden>
+        <div id="streamText" class="stream-text"></div>
+        <div class="stream-mask"></div>
+      </div>
+
+      <!-- 完成：结果卡片墙 -->
+      <div id="resultPanel" class="result-wrap" hidden>
         <div id="rProvider" class="prov-note"></div>
-        <div id="imageCarousel" class="image-carousel" aria-label="生成图片轮播"></div>
-        <h2 id="rTitle" class="final-title"></h2>
-        <div id="rBody" class="final-body"></div>
-        <div id="rTags" class="tags"></div>
-
-        <div class="copybar">
-          <button id="copyTitle" class="btn mini">复制标题</button>
-          <button id="copyBody" class="btn mini">复制正文</button>
-          <button id="copyTags" class="btn mini">复制标签</button>
-          <button id="copyAll" class="btn mini solid">复制全文</button>
-          <button id="copyPrompts" class="btn mini">复制图片提示词</button>
-        </div>
-
-        <details class="extra" open>
+        <div id="variantList" class="variant-wall"></div>
+        <details class="api-fold">
           <summary>图片生成接口请求</summary>
           <pre id="imageRequest" class="api-box"></pre>
         </details>
       </div>
-
-      <div id="emptyHint" class="card empty">
-        <p>左侧粘贴链接后点「开始生成」</p>
-        <p class="muted">右侧会展示三段工作流进度，完成后输出 2-4 张图片位和最终文案。</p>
-      </div>
     </section>
-  </main>
+  </div>
 
-  <footer class="foot">
-    仅供个人 / 学习用途；请遵守各平台社区规范与 ToS，生成内容刻意做到「相似但不雷同、原创化」，请勿直接搬运他人作品。
-  </footer>
+  <!-- 结果详情模态框 -->
+  <div id="modal" class="modal" hidden>
+    <div class="modal-mask"></div>
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <button id="modalClose" class="modal-close" aria-label="关闭">✕</button>
+      <div class="modal-grid">
+        <div class="phone">
+          <div class="phone-screen">
+            <div id="modalCover" class="phone-cover"></div>
+            <div class="phone-body">
+              <div id="modalImages" class="phone-images"></div>
+              <h2 id="modalTitle" class="phone-title"></h2>
+              <p id="modalBody" class="phone-text"></p>
+              <div id="modalTags" class="phone-tags"></div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-side">
+          <span id="modalStyleTag" class="modal-style-tag"></span>
+          <p class="modal-note">这一版换了开头和标签角度，正文核心不变。喜欢就直接使用，也可以再挑别的版本对比。</p>
+          <div class="modal-copybar" id="modalCopybar"></div>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="toasts" class="toasts"></div>
   <script src="/app.js"></script>

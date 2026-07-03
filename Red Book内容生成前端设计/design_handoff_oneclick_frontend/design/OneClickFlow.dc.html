@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics>
+<style>
+@keyframes ocfPop{0%{transform:translateY(6px) scale(.6);opacity:0}60%{transform:translateY(-2px) scale(1.08)}100%{transform:translateY(0) scale(1);opacity:1}}
+@keyframes ocfBlink{0%,49%{opacity:1}50%,100%{opacity:0}}
+@keyframes ocfSweep{0%{transform:translateX(-120%)}100%{transform:translateX(220%)}}
+@keyframes ocfOrb{0%,100%{transform:translate(0,0)}50%{transform:translate(24px,-30px)}}
+@keyframes ocfRise{0%{opacity:0;transform:translateY(18px)}100%{opacity:1;transform:translateY(0)}}
+@keyframes ocfPulse{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes ocfSpin{to{transform:rotate(360deg)}}
+</style>
+</helmet>
+<div style="{{ rootVars }}" data-screen-label="一键出稿 · {{ themeLabel }}">
+<div style="position:relative;width:1060px;height:764px;display:flex;background:var(--canvas,#eef3fb);border-radius:30px;overflow:hidden;font-family:-apple-system,'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif;box-shadow:var(--shadow,0 30px 70px rgba(26,54,110,.12))">
+
+<sc-if value="{{ isImmersive }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;top:-120px;left:-80px;width:360px;height:360px;border-radius:50%;background:radial-gradient(circle,rgba(90,139,255,.45),transparent 70%);filter:blur(10px);animation:ocfOrb 9s ease-in-out infinite;pointer-events:none"></div>
+<div style="position:absolute;bottom:-140px;right:120px;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,rgba(57,160,255,.32),transparent 70%);filter:blur(12px);animation:ocfOrb 11s ease-in-out infinite reverse;pointer-events:none"></div>
+</sc-if>
+<sc-if value="{{ isTech }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0;background-image:linear-gradient(rgba(90,140,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(90,140,255,.07) 1px,transparent 1px);background-size:40px 40px;pointer-events:none"></div>
+<div style="position:absolute;top:-120px;right:-60px;width:440px;height:440px;border-radius:50%;background:radial-gradient(circle,rgba(56,224,255,.2),transparent 68%);filter:blur(16px);animation:ocfOrb 10s ease-in-out infinite;pointer-events:none"></div>
+<div style="position:absolute;bottom:-150px;left:40px;width:400px;height:400px;border-radius:50%;background:radial-gradient(circle,rgba(61,139,255,.26),transparent 70%);filter:blur(16px);animation:ocfOrb 12s ease-in-out infinite reverse;pointer-events:none"></div>
+</sc-if>
+
+<aside style="position:relative;z-index:2;width:392px;flex:none;padding:38px 34px;display:flex;flex-direction:column;background:var(--panel,#fff);backdrop-filter:var(--panelBlur,none);border-right:1px solid var(--line,#e7eef8)">
+<div style="display:flex;align-items:center;gap:11px">
+<div style="width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--accent,#2f6bff),var(--accent2,#5b8bff));display:flex;align-items:center;justify-content:center;box-shadow:0 8px 18px var(--ring,rgba(47,107,255,.16))">
+<div style="width:15px;height:15px;border-radius:4px;background:#fff;opacity:.95"></div>
+</div>
+<div>
+<div style="font-size:20px;font-weight:800;color:var(--ink,#111a2e);letter-spacing:.5px">一键出稿</div>
+</div>
+</div>
+<p style="margin:14px 0 0;font-size:13.5px;line-height:1.65;color:var(--soft,#5c6780)">贴上你喜欢的链接，剩下的交给它——自动读懂、重新编排、配好图，几步之间就有一份属于你的新内容。</p>
+
+<div style="margin-top:22px;font-size:11.5px;font-weight:700;color:var(--soft,#5c6780);letter-spacing:2px">支持平台</div>
+<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:11px">
+<sc-for list="{{ platforms }}" as="p" hint-placeholder-count="6">
+<div style="display:flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;background:var(--panel2,#f7faff);border:1px solid var(--line,#e7eef8)">
+<span style="width:7px;height:7px;border-radius:50%;background:{{ p.dot }}"></span>
+<span style="font-size:12px;font-weight:600;color:var(--ink,#111a2e)">{{ p.name }}</span>
+</div>
+</sc-for>
+</div>
+
+<div style="margin-top:26px;font-size:11.5px;font-weight:700;color:var(--soft,#5c6780);letter-spacing:2px">内容链接</div>
+<div style="margin-top:10px;display:flex;align-items:center;gap:9px;padding:13px 15px;border-radius:15px;background:var(--panel2,#f7faff);border:1.5px solid var(--line,#e7eef8)">
+<span style="width:8px;height:8px;border-radius:50%;background:var(--accent,#2f6bff);flex:none;animation:ocfPulse 2s ease-in-out infinite"></span>
+<input value="{{ url }}" onInput="{{ onUrl }}" placeholder="粘贴一个内容链接…" style="flex:1;border:none;outline:none;background:transparent;font-size:13.5px;color:var(--ink,#111a2e);font-family:inherit" />
+</div>
+<button onClick="{{ useSample }}" style="align-self:flex-start;margin-top:11px;border:none;background:none;padding:0;cursor:pointer;font-size:12.5px;color:var(--accentInk,#1f50d6);font-weight:600">或试试一个示例 →</button>
+
+<div style="flex:1"></div>
+
+<button onClick="{{ primary }}" style="{{ primaryStyle }}">{{ buttonLabel }}</button>
+<sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+<button onClick="{{ reset }}" style="margin-top:12px;border:none;background:none;cursor:pointer;font-size:12.5px;color:var(--soft,#5c6780);font-weight:600">清空，重新开始</button>
+</sc-if>
+<p style="margin:16px 0 0;font-size:11px;line-height:1.6;color:var(--soft,#5c6780);opacity:.8">生成内容由你把控，可自由修改后再使用。</p>
+</aside>
+
+<section style="position:relative;z-index:2;flex:1;padding:34px 36px;display:flex;flex-direction:column;overflow:hidden;background:var(--panel2Bg,transparent)">
+
+<div style="display:flex;align-items:flex-end;justify-content:space-between">
+<div>
+<div style="font-size:16px;font-weight:800;color:var(--ink,#111a2e)">创作进度</div>
+<div style="margin-top:5px;font-size:12.5px;color:var(--soft,#5c6780)">{{ statusLine }}</div>
+</div>
+<div style="text-align:right;line-height:1">
+<span style="font-size:44px;font-weight:800;color:var(--accent,#2f6bff);font-variant-numeric:tabular-nums;letter-spacing:-1px">{{ overallPct }}</span>
+<span style="font-size:20px;font-weight:800;color:var(--accent,#2f6bff)">%</span>
+</div>
+</div>
+<div style="margin-top:12px;height:6px;border-radius:999px;background:var(--line,#e7eef8);overflow:hidden">
+<div style="height:100%;border-radius:999px;width:{{ overallPct }}%;background:linear-gradient(90deg,var(--accent,#2f6bff),var(--accent2,#5b8bff));transition:width .16s linear"></div>
+</div>
+
+<sc-if value="{{ notDone }}" hint-placeholder-val="{{ true }}">
+<div style="margin-top:20px;display:flex;flex-direction:column;gap:13px;overflow-y:auto;padding-right:4px">
+
+<div style="position:relative;padding:15px 17px;border-radius:17px;background:var(--panel,#fff);border:1px solid var(--line,#e7eef8);overflow:hidden">
+<sc-if value="{{ readActive }}" hint-placeholder-val="{{ false }}"><div style="position:absolute;inset:0;border-radius:17px;border:1.5px solid var(--accent,#2f6bff);box-shadow:inset 0 0 0 3px var(--ring,rgba(47,107,255,.16));pointer-events:none"></div></sc-if>
+<div style="position:relative;display:flex;align-items:center;gap:12px">
+<div style="width:26px;height:26px;flex:none;border-radius:9px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:800">{{ readBadge }}</div>
+<div style="flex:1;font-size:14px;font-weight:700;color:var(--ink,#111a2e)">读取内容</div>
+<div style="font-variant-numeric:tabular-nums;font-size:20px;font-weight:800;color:var(--accent,#2f6bff)">{{ readPct }}<span style="font-size:12px">%</span></div>
+</div>
+<div style="position:relative;margin-top:11px;height:5px;border-radius:999px;background:var(--line,#e7eef8);overflow:hidden"><div style="height:100%;border-radius:999px;width:{{ readPct }}%;background:var(--accent,#2f6bff);transition:width .12s linear"></div></div>
+</div>
+
+<div style="position:relative;padding:15px 17px;border-radius:17px;background:var(--panel,#fff);border:1px solid var(--line,#e7eef8);overflow:hidden">
+<sc-if value="{{ organizeActive }}" hint-placeholder-val="{{ false }}"><div style="position:absolute;inset:0;border-radius:17px;border:1.5px solid var(--accent,#2f6bff);box-shadow:inset 0 0 0 3px var(--ring,rgba(47,107,255,.16));pointer-events:none"></div></sc-if>
+<div style="position:relative;display:flex;align-items:center;gap:12px">
+<div style="width:26px;height:26px;flex:none;border-radius:9px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:800">{{ organizeBadge }}</div>
+<div style="flex:1;font-size:14px;font-weight:700;color:var(--ink,#111a2e)">整理要点</div>
+<div style="font-variant-numeric:tabular-nums;font-size:20px;font-weight:800;color:var(--accent,#2f6bff)">{{ organizePct }}<span style="font-size:12px">%</span></div>
+</div>
+<div style="position:relative;margin-top:11px;height:5px;border-radius:999px;background:var(--line,#e7eef8);overflow:hidden"><div style="height:100%;border-radius:999px;width:{{ organizePct }}%;background:var(--accent,#2f6bff);transition:width .12s linear"></div></div>
+<sc-if value="{{ organizeShow }}" hint-placeholder-val="{{ false }}">
+<div style="position:relative;margin-top:11px;display:flex;flex-wrap:wrap;gap:7px">
+<sc-for list="{{ keyPoints }}" as="k" hint-placeholder-count="3">
+<span style="padding:5px 10px;border-radius:8px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);font-size:12px;font-weight:600;animation:ocfRise .3s ease-out both">{{ k }}</span>
+</sc-for>
+</div>
+</sc-if>
+</div>
+
+<div style="position:relative;padding:15px 17px;border-radius:17px;background:var(--panel,#fff);border:1px solid var(--line,#e7eef8);overflow:hidden">
+<sc-if value="{{ writeActive }}" hint-placeholder-val="{{ false }}"><div style="position:absolute;inset:0;border-radius:17px;border:1.5px solid var(--accent,#2f6bff);box-shadow:inset 0 0 0 3px var(--ring,rgba(47,107,255,.16));pointer-events:none"></div></sc-if>
+<div style="position:relative;display:flex;align-items:center;gap:12px">
+<div style="width:26px;height:26px;flex:none;border-radius:9px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:800">{{ writeBadge }}</div>
+<div style="flex:1;font-size:14px;font-weight:700;color:var(--ink,#111a2e)">编写文案</div>
+<div style="font-variant-numeric:tabular-nums;font-size:20px;font-weight:800;color:var(--accent,#2f6bff)">{{ writePct }}<span style="font-size:12px">%</span></div>
+</div>
+<div style="position:relative;margin-top:11px;height:5px;border-radius:999px;background:var(--line,#e7eef8);overflow:hidden"><div style="height:100%;border-radius:999px;width:{{ writePct }}%;background:var(--accent,#2f6bff);transition:width .12s linear"></div></div>
+<sc-if value="{{ writeShow }}" hint-placeholder-val="{{ false }}">
+<div style="position:relative;margin-top:12px;padding:13px 15px;border-radius:12px;background:var(--panel2,#f7faff);border:1px solid var(--line,#e7eef8);min-height:74px;font-size:13px;line-height:1.75;color:var(--ink,#111a2e);white-space:pre-wrap">{{ typedLine }}</div>
+</sc-if>
+</div>
+
+<div style="position:relative;padding:15px 17px;border-radius:17px;background:var(--panel,#fff);border:1px solid var(--line,#e7eef8);overflow:hidden">
+<sc-if value="{{ imageActive }}" hint-placeholder-val="{{ false }}"><div style="position:absolute;inset:0;border-radius:17px;border:1.5px solid var(--accent,#2f6bff);box-shadow:inset 0 0 0 3px var(--ring,rgba(47,107,255,.16));pointer-events:none"></div></sc-if>
+<div style="position:relative;display:flex;align-items:center;gap:12px">
+<div style="width:26px;height:26px;flex:none;border-radius:9px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:800">{{ imageBadge }}</div>
+<div style="flex:1;font-size:14px;font-weight:700;color:var(--ink,#111a2e)">生成配图</div>
+<div style="font-variant-numeric:tabular-nums;font-size:20px;font-weight:800;color:var(--accent,#2f6bff)">{{ imagePct }}<span style="font-size:12px">%</span></div>
+</div>
+<div style="position:relative;margin-top:11px;height:5px;border-radius:999px;background:var(--line,#e7eef8);overflow:hidden"><div style="height:100%;border-radius:999px;width:{{ imagePct }}%;background:var(--accent,#2f6bff);transition:width .12s linear"></div></div>
+<sc-if value="{{ imageShow }}" hint-placeholder-val="{{ false }}">
+<div style="position:relative;margin-top:12px;display:grid;grid-template-columns:repeat(4,1fr);gap:9px">
+<sc-for list="{{ imageTiles }}" as="t" hint-placeholder-count="4">
+<div style="position:relative;aspect-ratio:3/4;border-radius:11px;overflow:hidden;background:{{ t.bg }};border:1px solid var(--line,#e7eef8)">
+<sc-if value="{{ t.pending }}" hint-placeholder-val="{{ true }}">
+<div style="position:absolute;inset:0;background:linear-gradient(105deg,transparent 30%,rgba(255,255,255,.75) 50%,transparent 70%);animation:ocfSweep 1.1s ease-in-out infinite"></div>
+<div style="position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:2.5px solid rgba(255,255,255,.6);border-top-color:#fff;animation:ocfSpin .8s linear infinite"></div>
+</sc-if>
+<sc-if value="{{ t.done }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:7px;animation:ocfRise .4s ease-out both">
+<span style="font-size:9.5px;font-weight:700;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.4)">{{ t.caption }}</span>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+
+</div>
+</sc-if>
+
+<sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+<div style="margin-top:18px;flex:1;display:flex;gap:26px;align-items:flex-start;animation:ocfRise .5s ease-out both">
+<div style="width:266px;flex:none;border-radius:32px;background:var(--ink,#111a2e);padding:9px;box-shadow:0 26px 60px rgba(20,26,46,.32)">
+<div style="border-radius:25px;overflow:hidden;background:#fff">
+<div style="height:250px;position:relative;background:{{ coverBg }}">
+<div style="position:absolute;top:11px;left:11px;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.25);color:#fff;font-size:9px;font-weight:600;font-family:ui-monospace,monospace">示意封面</div>
+<div style="position:absolute;bottom:11px;right:11px;display:flex;gap:4px">
+<span style="width:5px;height:5px;border-radius:50%;background:#fff"></span><span style="width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.5)"></span><span style="width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.5)"></span>
+</div>
+</div>
+<div style="padding:14px 15px 17px">
+<div style="font-size:15px;font-weight:800;color:#1a1a1a;line-height:1.4">{{ rTitle }}</div>
+<div style="margin-top:9px;font-size:12px;line-height:1.7;color:#4a4a4a;white-space:pre-wrap">{{ rBody }}</div>
+<div style="margin-top:11px;display:flex;flex-wrap:wrap;gap:6px">
+<sc-for list="{{ rTags }}" as="tag" hint-placeholder-count="4"><span style="font-size:11.5px;color:#2f6bff;font-weight:600">#{{ tag }}</span></sc-for>
+</div>
+<div style="margin-top:14px;padding-top:11px;border-top:1px solid #f0f0f0;display:flex;align-items:center;gap:14px">
+<div style="width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,var(--accent,#2f6bff),var(--accent2,#5b8bff))"></div>
+<span style="font-size:11.5px;font-weight:600;color:#333">{{ rAuthor }}</span>
+<div style="flex:1"></div>
+<span style="font-size:11px;color:#888">♡ {{ rLikes }}</span>
+<span style="font-size:11px;color:#888">☆ {{ rCollects }}</span>
+</div>
+</div>
+</div>
+</div>
+<div style="flex:1;padding-top:8px">
+<div style="display:inline-flex;align-items:center;gap:7px;padding:7px 14px;border-radius:999px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);font-size:13px;font-weight:700"><span style="font-size:15px">✓</span> 全部完成，成品已就绪</div>
+<p style="margin:16px 0 0;font-size:13.5px;line-height:1.7;color:var(--soft,#5c6780)">这是根据你的链接重新编排的一版内容。你可以直接使用，也可以微调标题、正文与配图后再发布。</p>
+<div style="margin-top:18px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink,#111a2e)"><span style="width:22px;height:22px;border-radius:7px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800">✎</span> 标题、正文可编辑</div>
+<div style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink,#111a2e)"><span style="width:22px;height:22px;border-radius:7px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800">◎</span> 4 张配图任选</div>
+<div style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink,#111a2e)"><span style="width:22px;height:22px;border-radius:7px;background:var(--accentSoft,#eaf1ff);color:var(--accentInk,#1f50d6);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800">⇪</span> 一键复制到平台</div>
+</div>
+<button onClick="{{ reset }}" style="{{ primaryStyle }}">再做一份</button>
+</div>
+</div>
+</sc-if>
+
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1060,&quot;height&quot;:764},&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;airy&quot;,&quot;immersive&quot;,&quot;tech&quot;],&quot;default&quot;:&quot;airy&quot;,&quot;tsType&quot;:&quot;'airy'|'immersive'|'tech'&quot;}}">
+class Component extends DCLogic {
+  state = { phase:'idle', url:'', pct:{read:0,organize:0,write:0,image:0}, typed:'' };
+  steps = ['read','organize','write','image'];
+  target = "房东不让动硬装，我就用软装一点点把氛围养了出来～\n分享几个低成本又出片的小物，租房也能有家的样子👇\n· 暖光小夜灯：一开就有回家的松弛感\n· 桌布配小托盘：随手一拍就很有质感\n· 香薰蜡烛：进门那一下幸福感直接拉满\n搬家还能全带走，性价比真的绝！";
+
+  componentWillUnmount(){ this.stop(); }
+  stop(){ if(this.ticker) clearInterval(this.ticker); if(this.tw) clearInterval(this.tw); this.ticker=null; this.tw=null; }
+
+  start(){
+    if(this.state.phase==='running') return;
+    this.stop();
+    this.setState({ phase:'running', pct:{read:0,organize:0,write:0,image:0}, typed:'' });
+    this.active='read'; this.stepStart=performance.now();
+    this.durations={ read:1100, organize:1700, image:3000 };
+    this.ticker=setInterval(()=>this.tick(),60);
+  }
+  tick(){
+    const a=this.active;
+    if(!a||a==='write') return;
+    const dur=this.durations[a]||1500;
+    const t=(performance.now()-this.stepStart)/dur;
+    this.setState(s=>{
+      const cur=s.pct[a];
+      const ceil = t>=1?100:Math.min(95, t*100+7);
+      let next=Math.min(ceil, cur + 2 + Math.random()*7);
+      if(t>=1) next=100;
+      return { pct:{...s.pct,[a]:Math.round(next)} };
+    }, ()=>{ if(this.active===a && this.state.pct[a]>=100) this.advance(); });
+  }
+  advance(){
+    const i=this.steps.indexOf(this.active);
+    const next=this.steps[i+1];
+    if(!next){ this.finish(); return; }
+    this.active=next; this.stepStart=performance.now();
+    if(next==='write') this.startTypewriter();
+  }
+  startTypewriter(){
+    this.twi=0;
+    this.tw=setInterval(()=>{
+      this.twi += 1 + Math.floor(Math.random()*2);
+      const full=this.target;
+      const typed=full.slice(0,this.twi);
+      const pct=Math.min(100, Math.round(this.twi/full.length*100));
+      this.setState(s=>({ typed, pct:{...s.pct, write:pct} }));
+      if(this.twi>=full.length){ clearInterval(this.tw); this.tw=null; this.advance(); }
+    },34);
+  }
+  finish(){ this.stop(); this.active=null; this.setState(s=>({ phase:'done', pct:{...s.pct,image:100} })); }
+  reset(){ this.stop(); this.active=null; this.setState({ phase:'idle', pct:{read:0,organize:0,write:0,image:0}, typed:'' }); }
+
+  renderVals(){
+    const s=this.state, p=s.pct;
+    const running=s.phase==='running', done=s.phase==='done';
+    const active = running ? this.steps.find(x=>p[x]<100) : null;
+    const themes={
+      airy:{'--canvas':'#eef3fb','--panel':'#ffffff','--panel2':'#f6f9ff','--line':'#e7eef8','--ink':'#131c30','--soft':'#5c6780','--accent':'#2f6bff','--accent2':'#5b8bff','--accentSoft':'#eaf1ff','--accentInk':'#1f50d6','--ring':'rgba(47,107,255,.16)','--shadow':'0 30px 70px rgba(26,54,110,.12)','--panelBlur':'none','--panel2Bg':'transparent'},
+      immersive:{'--canvas':'radial-gradient(120% 120% at 12% -5%, #dbe7ff 0%, #edf3ff 46%, #f4f8ff 100%)','--panel':'rgba(255,255,255,.68)','--panel2':'rgba(255,255,255,.78)','--line':'rgba(120,150,220,.24)','--ink':'#0f1b38','--soft':'#4b587a','--accent':'#2f6bff','--accent2':'#3aa4ff','--accentSoft':'rgba(47,107,255,.12)','--accentInk':'#1c47c9','--ring':'rgba(47,107,255,.26)','--shadow':'0 34px 84px rgba(31,64,150,.22)','--panelBlur':'blur(20px) saturate(1.3)','--panel2Bg':'transparent'},
+      tech:{'--canvas':'radial-gradient(130% 130% at 15% -10%, #0f1e3d 0%, #0a1428 46%, #050912 100%)','--panel':'rgba(20,32,58,.72)','--panel2':'rgba(11,20,40,.6)','--line':'rgba(90,130,220,.2)','--ink':'#eaf1ff','--soft':'#8ea3c8','--accent':'#3d8bff','--accent2':'#38e0ff','--accentSoft':'rgba(61,139,255,.16)','--accentInk':'#8fc0ff','--ring':'rgba(56,224,255,.3)','--shadow':'0 40px 90px rgba(0,8,26,.6)','--panelBlur':'blur(18px) saturate(1.25)','--panel2Bg':'transparent'}
+    };
+    const isImmersive=this.props.theme==='immersive';
+    const isTech=this.props.theme==='tech';
+    const rootVars=themes[this.props.theme] || themes.airy;
+    const revealed=Math.min(4, Math.floor(p.image/23));
+    const tileDefs = isTech
+      ? [['封面·主视觉','linear-gradient(135deg,#1c3a6e,#2f6bff)'],['光效·冷调','linear-gradient(135deg,#0e2a4d,#38e0ff)'],['构图·科技','linear-gradient(135deg,#243b6b,#5b8bff)'],['质感·暗场','linear-gradient(135deg,#101d3a,#3d8bff)']]
+      : [['封面·氛围','linear-gradient(135deg,#a9c2ff,#d7c6ff)'],['细节·暖光','linear-gradient(135deg,#ffd7a8,#ffb3c0)'],['桌面·实拍','linear-gradient(135deg,#a8e6cf,#a9d3ff)'],['角落·香薰','linear-gradient(135deg,#c9b8ff,#a9c2ff)']];
+    const badge=(k,i)=> p[k]>=100?'✓':String(i+1);
+    const statusLine = s.phase==='idle' ? '贴上链接，点一下开始' : done ? '全部完成，成品已就绪' :
+      active==='read'?'正在读取链接里的内容…':active==='organize'?'正在整理关键信息…':active==='write'?'正在为你编写文案…':active==='image'?'正在生成配图…':'处理中…';
+    const overall = done?100:Math.round((p.read*.15+p.organize*.2+p.write*.35+p.image*.3));
+    const caret=React.createElement('span',{key:'c',style:{display:'inline-block',width:'2px',height:'1em',marginLeft:'1px',background:'var(--accent,#2f6bff)',verticalAlign:'-2px',animation:'ocfBlink 1s step-end infinite'}});
+    const typedLine=React.createElement(React.Fragment,null, s.typed.slice(0,-1),
+      React.createElement('span',{key:s.typed.length,style:{display:'inline-block',animation:'ocfPop .18s ease-out'}}, s.typed.slice(-1)), caret);
+
+    return {
+      rootVars, isImmersive, isTech, themeLabel:isTech?'科技深蓝':isImmersive?'蓝色沉浸':'清爽白',
+      url:s.url, onUrl:(e)=>this.setState({url:e.target.value}),
+      useSample:()=>this.setState({url:'https://www.xiaohongshu.com/explore/sample'}),
+      primary:()=>this.start(), reset:()=>this.reset(),
+      buttonLabel: running?'生成中…':done?'再做一份':'一键出稿',
+      primaryStyle:{marginTop:'16px',width:'100%',padding:'15px',border:'none',borderRadius:'15px',cursor:running?'default':'pointer',fontSize:'15px',fontWeight:800,color:'#fff',fontFamily:'inherit',background:running?'linear-gradient(135deg,#9db4e8,#b6c6ee)':'linear-gradient(135deg,var(--accent,#2f6bff),var(--accent2,#5b8bff))',boxShadow:running?'none':'0 14px 30px var(--ring,rgba(47,107,255,.16))',transition:'transform .1s',opacity:running?.9:1},
+      platforms:[{name:'小红书',dot:'#ff2e4d'},{name:'抖音',dot:'#111318'},{name:'B站',dot:'#fb7299'},{name:'公众号',dot:'#07c160'},{name:'视频号',dot:'#f5a623'},{name:'快手',dot:'#ff7500'}],
+      keyPoints:['低成本软装','出租屋改造','氛围感好物','租房可带走'],
+      notDone:!done, isDone:done,
+      statusLine, overallPct:overall,
+      readPct:Math.round(p.read), organizePct:Math.round(p.organize), writePct:Math.round(p.write), imagePct:Math.round(p.image),
+      readActive:active==='read', organizeActive:active==='organize', writeActive:active==='write', imageActive:active==='image',
+      readBadge:badge('read',0), organizeBadge:badge('organize',1), writeBadge:badge('write',2), imageBadge:badge('image',3),
+      organizeShow:p.organize>0, writeShow:p.write>0, imageShow:p.image>0,
+      typedLine,
+      imageTiles:tileDefs.map((d,i)=>({caption:d[0],bg:d[1],done:i<revealed,pending:i>=revealed})),
+      rTitle:'毛坯出租屋改造｜400块住出松弛感的家',
+      rBody:this.target, rTags:['出租屋改造','租房好物','小成本改造','松弛感','省钱布置'],
+      rAuthor:'样例创作', rLikes:'2.3w', rCollects:'1.5w',
+      coverBg: isTech?'linear-gradient(135deg,#1c3a6e,#38e0ff)':'linear-gradient(135deg,#a9c2ff,#d7c6ff)'
+    };
+  }
+}
+</script>
+</body>
+</html>

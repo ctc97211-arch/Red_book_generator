@@ -10,8 +10,9 @@ import json
 from typing import Any, Dict, Optional
 
 from backend import config
-from backend.models import Author, ExtractedPost, Metrics
+from backend.models import Author, ExtractedPost, Metrics, VideoInfo
 from backend.scrapers.base import Scraper, needs_manual_post, now_iso
+from backend.scrapers.video_utils import find_video_url
 
 _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -24,6 +25,15 @@ def _to_int(v: Any) -> Optional[int]:
         return int(str(v).replace(",", "").strip())
     except (ValueError, TypeError):
         return None  # 形如 "1.2万" 的无法直接转，保留 None
+
+
+def _to_float(v: Any) -> Optional[float]:
+    if v is None:
+        return None
+    try:
+        return float(str(v).replace(",", "").strip())
+    except (ValueError, TypeError):
+        return None
 
 
 class XiaohongshuScraper(Scraper):
@@ -107,6 +117,7 @@ class XiaohongshuScraper(Scraper):
         ]
         tags = [t.get("name", "") for t in (note.get("tagList") or []) if t.get("name")]
         user = note.get("user") or {}
+        video = _video_info(note, images[0] if images else None)
         return ExtractedPost(
             platform=self.platform,
             source_url=url,
@@ -115,13 +126,64 @@ class XiaohongshuScraper(Scraper):
             tags=tags,
             author=Author(name=user.get("nickname"), id=user.get("userId")),
             images=[u for u in images if u],
+            video=video,
             metrics=Metrics(
                 likes=_to_int(interact.get("likedCount")),
                 collects=_to_int(interact.get("collectedCount")),
                 comments=_to_int(interact.get("commentCount")),
                 shares=_to_int(interact.get("shareCount")),
             ),
-            raw={"interactInfo": interact},
+            raw={"interactInfo": interact, "video": note.get("video") or note.get("videoInfo")},
             fetched_at=now_iso(),
             needs_manual=False,
         )
+
+
+def _video_info(note: Dict[str, Any], cover: Optional[str]) -> Optional[VideoInfo]:
+    video = note.get("video") or note.get("videoInfo") or note.get("video_info") or {}
+    note_type = str(
+        note.get("type")
+        or note.get("noteType")
+        or note.get("note_type")
+        or note.get("mediaType")
+        or ""
+    ).lower()
+    has_video_payload = isinstance(video, dict) and bool(video)
+    is_video_note = "video" in note_type or note_type in {"2", "normal_video"}
+    if not (has_video_payload or is_video_note):
+        return None
+
+    video_url = find_video_url(video, note.get("videoList"), note.get("media"), note)
+    duration = _to_float(
+        _dig(video, "duration")
+        or _dig(video, "capa", "duration")
+        or note.get("duration")
+        or note.get("videoDuration")
+    )
+    if duration and duration > 1000:
+        duration = duration / 1000.0
+    transcript = (
+        video.get("transcript")
+        or video.get("subtitle")
+        or note.get("transcript")
+        or note.get("subtitle")
+    ) if isinstance(video, dict) else None
+
+    if not (video_url or cover or duration or transcript):
+        return None
+    return VideoInfo(
+        url=video_url or None,
+        cover=cover,
+        duration=duration,
+        transcript=str(transcript).strip() if transcript else None,
+    )
+
+
+def _dig(d: Any, *keys: str) -> Any:
+    cur = d
+    for key in keys:
+        if isinstance(cur, dict):
+            cur = cur.get(key)
+        else:
+            return None
+    return cur

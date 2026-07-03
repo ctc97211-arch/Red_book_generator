@@ -1,0 +1,18 @@
+INFO:     127.0.0.1:61124 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59153 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51475 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52525 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61369 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52943 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52079 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52081 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60037 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57757 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56218 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56218 - "GET /style.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54493 - "GET /app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56218 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56218 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:64700 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55629 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64683 - "POST /api/extract HTTP/1.1" 200 OK

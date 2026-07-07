@@ -32,13 +32,20 @@ N8N_REWRITE_WEBHOOK_URL = os.getenv("N8N_REWRITE_WEBHOOK_URL", N8N_WEBHOOK_URL)
 N8N_IMAGE_WEBHOOK_URL = os.getenv("N8N_IMAGE_WEBHOOK_URL", "")
 N8N_VIDEO_WEBHOOK_URL = os.getenv("N8N_VIDEO_WEBHOOK_URL", "")
 
-# 图片生成模型接口：支持 OpenAI-compatible /v1/images/generations，也保留自定义 JSON webhook。
+# 图片生成模型接口：按 image2 的 /v1/images/generations 和 /v1/images/edits JSON 格式直连。
 IMAGE_GENERATION_API_URL = os.getenv("IMAGE_GENERATION_API_URL", "")
+IMAGE_EDIT_API_URL = os.getenv("IMAGE_EDIT_API_URL", "")
+if not IMAGE_EDIT_API_URL and IMAGE_GENERATION_API_URL.lower().rstrip("/").endswith("/v1/images/generations"):
+    IMAGE_EDIT_API_URL = IMAGE_GENERATION_API_URL.rstrip("/")[:-len("generations")] + "edits"
 IMAGE_GENERATION_API_KEY = os.getenv("IMAGE_GENERATION_API_KEY", "")
 IMAGE_GENERATION_MODEL = os.getenv("IMAGE_GENERATION_MODEL", "image2")
 IMAGE_GENERATION_SIZE = os.getenv("IMAGE_GENERATION_SIZE", "1024x1792")
-IMAGE_GENERATION_QUALITY = os.getenv("IMAGE_GENERATION_QUALITY", "")
 IMAGE_GENERATION_TIMEOUT = float(os.getenv("IMAGE_GENERATION_TIMEOUT", "180"))
+# 每次向图片 API 并发请求的最大张数。zexapi image2 单张 1024x1792 很重，
+# 4 路并发会被服务端掐断连接，默认降到 2 更稳；机器/额度好可调大。
+IMAGE_GENERATION_CONCURRENCY = max(1, int(os.getenv("IMAGE_GENERATION_CONCURRENCY", "2")))
+# 单张图片遇到「服务端断连/不完整响应」等临时错误时的重试次数。
+IMAGE_GENERATION_RETRIES = max(0, int(os.getenv("IMAGE_GENERATION_RETRIES", "2")))
 
 # Gemini 视频理解：直接分析可访问的视频 URL / YouTube URL，输出结构化抓取信息。
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

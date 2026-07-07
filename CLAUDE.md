@@ -11,7 +11,7 @@ This is a social-post rewrite and content generation web app. The main workflow 
 3. User can edit the extracted title, body, tags, and image links in the UI.
 4. Backend sends the edited content through the rewrite pipeline.
 5. The app generates multiple rewritten post variants and image prompts.
-6. The image service calls a configured image generation API, currently zexapi image2 through an OpenAI-compatible endpoint.
+6. The image service calls configured image2 APIs: `/v1/images/generations` for text-to-image and `/v1/images/edits` for image-to-image replication.
 
 The app is designed as a portfolio/resume project, so changes should be beginner-readable and easy to explain.
 
@@ -97,20 +97,22 @@ Current image API shape:
 
 ```env
 IMAGE_GENERATION_API_URL=https://zexapi.com/v1/images/generations
+IMAGE_EDIT_API_URL=https://zexapi.com/v1/images/edits
 IMAGE_GENERATION_API_KEY=sk-...
 IMAGE_GENERATION_MODEL=image2
 IMAGE_GENERATION_SIZE=1024x1792
 IMAGE_GENERATION_TIMEOUT=180
 ```
 
-`N8N_IMAGE_WEBHOOK_URL` takes priority over `IMAGE_GENERATION_API_URL`. If direct zexapi generation should be used, keep `N8N_IMAGE_WEBHOOK_URL` empty.
+Image generation now uses the direct image API URLs. `N8N_IMAGE_WEBHOOK_URL` is no longer used for the image step.
 
 ## zexapi image2 Notes
 
-zexapi image2 is called through an OpenAI-compatible REST API:
+zexapi image2 is called through two JSON APIs:
 
 ```text
-POST https://zexapi.com/v1/images/generations
+POST https://zexapi.com/v1/images/generations  # 图片高仿 / 文生图
+POST https://zexapi.com/v1/images/edits        # 图片复刻 / 图生图
 ```
 
 The request body is built per prompt:
@@ -119,11 +121,15 @@ The request body is built per prompt:
 {
   "model": "image2",
   "prompt": "...",
-  "size": "1024x1792"
+  "size": "1024x1792",
+  "image": [
+    "https://example.com/reference-1.jpg",
+    "https://example.com/reference-2.jpg"
+  ]
 }
 ```
 
-`backend/image_service.py` contains OpenAI-compatible `/v1/images/generations` logic. It also abstracts sensitive sports/person prompts into a fictional athlete prompt before calling the image API, because prompts containing real athletes, teams, competitions, or copyrighted references may be rejected by the API.
+For `high_fidelity`, the backend calls `IMAGE_GENERATION_API_URL` and does not send `image`. For `replicate`, the backend calls `IMAGE_EDIT_API_URL`, fills `image` from the edited `ExtractedPost.images` and `video.cover`, and prompts the API to preserve the original subject while changing only angle, lighting, composition, and filter. `backend/image_service.py` also abstracts sensitive sports/person prompts into a fictional athlete prompt before calling the image API, because prompts containing real athletes, teams, competitions, or copyrighted references may be rejected by the API.
 
 ## Common Debugging
 

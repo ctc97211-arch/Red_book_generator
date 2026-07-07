@@ -5,5 +5,8 @@ __pycache__/
 .env
 .DS_Store
 
+# 生成历史记录（本地文本记录，不入库）
+data/
+
 # Claude Code 本地设置（每台机器各自独立，不跨设备同步）
 .claude/settings.local.json

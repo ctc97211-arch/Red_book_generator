@@ -5,6 +5,8 @@ const $ = (sel) => document.querySelector(sel);
 const state = {
   jobId: null,
   artifact: null,
+  liveArtifact: null,           // 打开历史前，先把当前的生成结果快照下来，便于返回
+  viewingHistory: false,        // 当前结果面板展示的是历史记录，而非本次生成
   extracted: null,
   phase: "idle",                 // idle | running | done
   macro: "idle",                 // idle | read | organize | gen | done
@@ -23,6 +25,7 @@ const state = {
   img: null, imgStart: 0, imgTimer: null,
   imgBackendDone: false, realImageUrls: [],
   genStarted: false,
+  previewVariantIdx: null, previewImageIdx: null,
   // 提取进度（保留）
   extractProgress: 0, extractProgressTimer: null, extractProgressStep: 0,
   videoPollTimer: null, videoPollTaskId: null, videoPollAttempts: 0,
@@ -139,22 +142,6 @@ function clamp(n, min, max) { const v = Number.isFinite(n) ? n : min; return Mat
 function fmtClock(sec) { const m = Math.floor(sec / 60), ss = sec % 60; return `${String(m).padStart(2, "0")}:${ss.toFixed(1).padStart(4, "0")}`; }
 
 /* ---------- 初始化 ---------- */
-async function loadHealth() {
-  try {
-    const h = await api("/api/health");
-    const p = h.pipeline || {};
-    const img = p.image_workflow ? "图片API: 已接入" : "图片API: 待接入";
-    const geminiVideo = p.gemini_video_enabled ? `Gemini视频: ${p.gemini_video_model || "on"}` : "Gemini视频: off";
-    const audioProvider = p.audio_transcription_provider || "generic";
-    const audioModel = p.audio_transcription_model ? `/${p.audio_transcription_model}` : "";
-    const audioAsr = p.audio_transcription_enabled ? `音频转写: ${audioProvider}${audioModel}` : "音频转写: off";
-    $("#providerBadge").textContent =
-      `LLM: ${h.llm_provider} · ${geminiVideo} · ${audioAsr} · ffmpeg: ${p.ffmpeg_available ? "on" : "off"} · TikHub: ${p.tikhub_enabled ? "on" : "off"} · 极致了: ${p.jizhile_enabled ? "on" : "off"} · ${img}`;
-  } catch (_) {
-    $("#providerBadge").textContent = "LLM: ?";
-  }
-}
-
 async function fillSample() {
   resetExtractProgress();
   setBusy("#sampleBtn", true);
@@ -225,6 +212,13 @@ function populateEditor(extracted, statusText) {
   $("#editTitle").value = d.title || "";
   $("#editBody").value = d.body || "";
   $("#editTags").value = (d.tags || []).map((t) => "#" + t).join(" ");
+  $("#imageMode").value = (d.raw && d.raw.image_generation_mode) || "high_fidelity";
+  const sourceImageCount = (d.images || []).length;
+  const defaultImageCount = clamp(sourceImageCount || 4, 1, 10);
+  $("#imageCount").value = String(defaultImageCount);
+  $("#imageCountHint").textContent = sourceImageCount
+    ? `默认与原链接图片数量一致（${sourceImageCount} 张），可调整`
+    : "原链接未含图片，默认生成 4 张，可调整";
   $("#editorStatus").textContent = [statusText || "信息已更新，可继续编辑。", videoExtractStatus(d)].filter(Boolean).join(" · ");
 }
 
@@ -449,12 +443,16 @@ async function doFission() {
 
   const variantCount = clamp(parseInt($("#variantCount").value, 10), 1, 10);
   $("#variantCount").value = String(variantCount);
+  const imageCount = clamp(parseInt($("#imageCount").value, 10), 1, 10);
+  $("#imageCount").value = String(imageCount);
   const extraPromptOptions = readExtraPromptOptions();
   if (!extraPromptOptions) return;
   const options = {
     tone: $("#tone").value || null,
     length: $("#length").value || null,
     content_type: $("#contentType").value || "copy",
+    image_mode: $("#imageMode").value || "high_fidelity",
+    image_count: imageCount,
     ...extraPromptOptions,
   };
 
@@ -520,6 +518,7 @@ function readEditedExtracted(showToast = true) {
   const sourceHints = readSourceHints();
   const editorPlatform = $("#editPlatform").value || "unknown";
   const platform = editorPlatform !== "unknown" ? editorPlatform : (sourceHints.platform || base.platform || "unknown");
+  const imageMode = $("#imageMode").value || "high_fidelity";
   return {
     platform,
     source_url: $("#url").value.trim() || base.source_url || null,
@@ -529,7 +528,7 @@ function readEditedExtracted(showToast = true) {
     images: base.images || [],
     video: base.video || null,
     metrics: base.metrics || {},
-    raw: { ...(base.raw || {}), edited_by_user: true, user_source_type: sourceHints.source_type || "auto" },
+    raw: { ...(base.raw || {}), edited_by_user: true, user_source_type: sourceHints.source_type || "auto", image_generation_mode: imageMode },
     fetched_at: base.fetched_at || null,
     needs_manual: false,
   };
@@ -869,6 +868,10 @@ async function finishRun() {
   state.pct = { read: 100, organize: 100, write: 100, image: 100 };
   renderStages();
   updateHeader();
+  // 本次生成完成，这就是「当前结果」，退出历史查看状态。
+  state.viewingHistory = false;
+  state.liveArtifact = state.artifact;
+  $("#historyBackBtn").hidden = true;
   renderFinal(state.artifact);
 }
 
@@ -935,8 +938,34 @@ function renderFinal(artifact) {
   imageNoticeEl.textContent = imageNotice;
   imageNoticeEl.hidden = !imageNotice;
 
+  renderDiagnostics(artifact.diagnostics);
   $("#variantList").innerHTML = variants.map(renderResultCard).join("");
   $("#imageRequest").textContent = JSON.stringify(variants.map((v) => ({ index: v.index, image_request: v.image_request || null })), null, 2);
+}
+
+const DIAG_ICON = { ok: "✅", warn: "⚠️", error: "❌", skip: "⏸️" };
+const DIAG_OVERALL_TEXT = { ok: "全部顺利", warn: "部分有问题", error: "生成失败" };
+function renderDiagnostics(diag) {
+  const el = $("#diagnostics");
+  if (!diag || !Array.isArray(diag.steps)) { el.hidden = true; el.innerHTML = ""; return; }
+  el.hidden = false;
+  el.className = "diagnostics diag-" + (diag.overall || "ok");
+  const rows = diag.steps.map((s) => {
+    const errs = (s.errors || []).filter(Boolean);
+    const errHtml = errs.length
+      ? `<div class="diag-errors">${errs.map((e) => `<div class="diag-err">${escapeHtml(e)}</div>`).join("")}</div>`
+      : "";
+    return `
+      <div class="diag-row diag-${s.status}">
+        <span class="diag-icon">${DIAG_ICON[s.status] || "•"}</span>
+        <span class="diag-name">${escapeHtml(s.name)}</span>
+        <span class="diag-detail">${escapeHtml(s.detail || "")}</span>
+        ${errHtml}
+      </div>`;
+  }).join("");
+  el.innerHTML = `
+    <div class="diag-head">运行诊断 · ${DIAG_OVERALL_TEXT[diag.overall] || ""}</div>
+    ${rows}`;
 }
 function renderResultCard(variant, idx) {
   const copy = variant.copy || {};
@@ -965,21 +994,28 @@ function openModal(idx) {
   const v = currentVariants()[idx];
   if (!v) return;
   const copy = v.copy || {};
-  const coverImg = (v.images || []).find((i) => i.url);
+  const imgs = variantImages(v);
+  const coverImg = imgs[0];
   const styleTag = (copy.tags && copy.tags[0]) || copy.cover_suggestion || "新版本";
   $("#modalCover").style.cssText = coverImg ? "background:#04101f" : "background:" + COVER_BG[idx % COVER_BG.length];
-  $("#modalCover").innerHTML = coverImg ? `<img src="${escapeAttr(coverImg.url)}" alt="封面" />` : "";
-  const imgs = (v.images || []).filter((i) => i.url);
+  $("#modalCover").innerHTML = coverImg
+    ? `<button class="phone-cover-button" data-index="${idx}" data-preview-image="0" aria-label="放大预览图 1"><img src="${escapeAttr(coverImg.url)}" alt="封面" /></button>`
+    : "";
   const imageStatus = imageStatusMessage(v);
   $("#modalImages").innerHTML = imgs.length
-    ? imgs.map((i) => `<img src="${escapeAttr(i.url)}" alt="配图" />`).join("")
+    ? imgs.map((i, imageIdx) => `
+      <button class="phone-image-btn" data-index="${idx}" data-preview-image="${imageIdx}" aria-label="放大预览图 ${imageIdx + 1}">
+        <img src="${escapeAttr(i.url)}" alt="配图 ${imageIdx + 1}" />
+      </button>
+    `).join("")
     : (imageStatus ? `<div class="phone-image-empty">${escapeHtml(imageStatus)}</div>` : "");
   $("#modalTitle").textContent = copy.title || "未命名标题";
   $("#modalBody").textContent = copy.body || "";
   $("#modalTags").innerHTML = (copy.tags || []).map((t) => `<span>#${escapeHtml(t)}</span>`).join("");
   $("#modalStyleTag").textContent = styleTag;
   const imageButtons = imgs.map((_, imageIdx) =>
-    `<button class="mbtn" data-index="${idx}" data-copy-image="${imageIdx}">复制图 ${imageIdx + 1}</button>`
+    `<button class="mbtn" data-index="${idx}" data-copy-image="${imageIdx}">复制图 ${imageIdx + 1}</button>` +
+    `<button class="mbtn" data-index="${idx}" data-download-image="${imageIdx}">下载图 ${imageIdx + 1}</button>`
   ).join("");
   $("#modalCopybar").innerHTML = `
     <button class="mbtn" data-index="${idx}" data-copy="title">复制标题</button>
@@ -990,7 +1026,53 @@ function openModal(idx) {
     ${imageButtons}`;
   $("#modal").hidden = false;
 }
-function closeModal() { $("#modal").hidden = true; }
+function closeModal() {
+  closeImagePreview();
+  $("#modal").hidden = true;
+}
+
+function openImagePreview(variantIdx, imageIdx) {
+  const v = currentVariants()[variantIdx];
+  const imgs = variantImages(v);
+  if (!imgs.length) return;
+  state.previewVariantIdx = variantIdx;
+  state.previewImageIdx = clamp(imageIdx, 0, imgs.length - 1);
+  updateImagePreview();
+  $("#imagePreview").hidden = false;
+}
+
+function updateImagePreview() {
+  const v = currentVariants()[state.previewVariantIdx];
+  const imgs = variantImages(v);
+  const imageIdx = clamp(state.previewImageIdx, 0, imgs.length - 1);
+  const img = imgs[imageIdx];
+  if (!img) return;
+  state.previewImageIdx = imageIdx;
+  $("#imagePreviewImg").src = img.url;
+  $("#imagePreviewImg").alt = `配图 ${imageIdx + 1} 放大预览`;
+  $("#imagePreviewCaption").textContent = `图 ${imageIdx + 1} / ${imgs.length}`;
+  $("#imagePreviewPrev").disabled = imgs.length <= 1;
+  $("#imagePreviewNext").disabled = imgs.length <= 1;
+}
+
+function moveImagePreview(delta) {
+  if ($("#imagePreview").hidden) return;
+  const v = currentVariants()[state.previewVariantIdx];
+  const imgs = variantImages(v);
+  if (imgs.length <= 1) return;
+  const current = clamp(state.previewImageIdx, 0, imgs.length - 1);
+  state.previewImageIdx = (current + delta + imgs.length) % imgs.length;
+  updateImagePreview();
+}
+
+function closeImagePreview() {
+  const preview = $("#imagePreview");
+  if (!preview || preview.hidden) return;
+  preview.hidden = true;
+  state.previewVariantIdx = null;
+  state.previewImageIdx = null;
+  $("#imagePreviewImg").removeAttribute("src");
+}
 
 /* ---------- 复制 ---------- */
 function imagePromptsText(variant) {
@@ -1010,7 +1092,8 @@ function variantImages(variant) {
 
 function clipboardImageUrl(url) {
   const cleanUrl = String(url || "").trim();
-  if (!cleanUrl || cleanUrl.startsWith("data:")) return cleanUrl;
+  // data: 与同源本地图片可直接被浏览器读取，无需走代理。
+  if (!cleanUrl || cleanUrl.startsWith("data:") || cleanUrl.startsWith("/")) return cleanUrl;
   return `/api/images/proxy?url=${encodeURIComponent(cleanUrl)}`;
 }
 
@@ -1213,6 +1296,28 @@ async function copyVariantImage(button) {
   }
 }
 
+function downloadVariantImage(button) {
+  const v = currentVariants()[Number(button.dataset.index)];
+  if (!v) return;
+  const imageIndex = Number(button.dataset.downloadImage);
+  const img = variantImages(v)[imageIndex];
+  if (!img || !img.url) {
+    toast("没有可下载的图片", "warn");
+    return;
+  }
+  // data: 直接下载；同源本地图片（/history-media/…）直接下载；远程链接走代理加附件头。
+  const href = (img.url.startsWith("data:") || img.url.startsWith("/"))
+    ? img.url
+    : `/api/images/proxy?url=${encodeURIComponent(img.url)}&download=1`;
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = `post-image-${imageIndex + 1}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast(`开始下载图 ${imageIndex + 1}`, "success");
+}
+
 async function copyVariant(button) {
   const v = currentVariants()[Number(button.dataset.index)];
   if (!v) return;
@@ -1236,6 +1341,8 @@ function resetAll() {
   stopAllTimers();
   state.phase = "idle"; state.macro = "idle";
   state.artifact = null; state.jobId = null;
+  state.liveArtifact = null; state.viewingHistory = false;
+  $("#historyBackBtn").hidden = true;
   state.pct = { read: 0, organize: 0, write: 0, image: 0 };
   state.targets = { read: 0, organize: 0, write: 0, image: 0 };
   state.typeTarget = ""; state.typeIndex = 0;
@@ -1249,9 +1356,207 @@ function resetAll() {
   updateHeader();
 }
 
+/* ---------- 案例演示：用一条已生成好的记录，重放整个流程 ---------- */
+function demoStages(extractPct, rewritePct, imagePct) {
+  const mk = (id, pct) => ({
+    id,
+    status: pct >= 100 ? "done" : (pct > 0 ? "running" : "pending"),
+    percent: Math.min(100, pct),
+  });
+  return [mk("extract", extractPct), mk("rewrite", rewritePct), mk("images", imagePct)];
+}
+
+// 把合成好的阶段进度喂给 ingestJob，复用真实流水线那一整套动画。
+function feedDemoJob(extractPct, rewritePct, imagePct, artifact = null) {
+  ingestJob({ status: "running", percent: 0, stages: demoStages(extractPct, rewritePct, imagePct), artifact });
+}
+
+async function playDemo() {
+  if (state.phase === "running") { toast("正在生成中，等这次跑完再看演示", "warn"); return; }
+  const btn = $("#demoBtn");
+  const label = btn ? btn.querySelector(".demo-btn-text").textContent : "";
+  setBusy("#demoBtn", true);
+  if (btn) btn.querySelector(".demo-btn-text").textContent = "演示加载中…";
+
+  let demo;
+  try {
+    demo = await api("/api/pipeline/demo");
+  } catch (e) {
+    if (btn) btn.querySelector(".demo-btn-text").textContent = label;
+    setBusy("#demoBtn", false);
+    toast("演示数据加载失败：" + e.message, "error");
+    return;
+  }
+
+  const artifact = demo.artifact || {};
+  const ex = artifact.extracted || {};
+
+  // 把示例的「原帖信息」填进左侧，让来源看起来和真实一次生成一样。
+  $("#url").value = ex.source_url || "";
+  $("#sourcePlatform").value = ex.platform || "auto";
+  $("#variantCount").value = String(artifact.variant_count || (artifact.variants || []).length || 1);
+  populateEditor(ex, "案例演示：这是一条已生成好的记录，正在为你重放整个流程");
+
+  state.typeSource = (ex.title ? ex.title + "\n" : "") + (ex.body || "");
+  startRun();
+  state.jobId = "demo";
+  if (btn) btn.querySelector(".demo-btn-text").textContent = "演示进行中…";
+
+  try {
+    // 阶段一：信息抓取（读取内容 → 整理要点）
+    feedDemoJob(8, 0, 0);   await sleep(520);
+    feedDemoJob(34, 0, 0);  await sleep(480);
+    feedDemoJob(58, 0, 0);  await sleep(440);
+    feedDemoJob(74, 0, 0);  await sleep(460);   // 读取满，进入整理要点
+    feedDemoJob(92, 0, 0);  await sleep(440);
+    feedDemoJob(100, 0, 0); await sleep(600);   // 抓取完成，关键词整理满，切到写文案+配图
+
+    // 阶段二/三：裂变文案 + 配图并行接力（带上真实成品，让文案/配图变成真的）
+    feedDemoJob(100, 22, 6, artifact);   await sleep(520);
+    feedDemoJob(100, 52, 22, artifact);  await sleep(520);
+    feedDemoJob(100, 80, 44, artifact);  await sleep(520);
+    feedDemoJob(100, 100, 66, artifact); await sleep(520);
+    feedDemoJob(100, 100, 86, artifact); await sleep(480);
+    feedDemoJob(100, 100, 100, artifact); await sleep(360);
+
+    // 收尾：与真实流水线的 done 分支保持一致。
+    state.artifact = artifact;
+    collectRealImages(artifact);
+    state.writeBackendDone = true;
+    state.imgBackendDone = true;
+    await finishRun();
+    toast("案例演示完成，这就是一条龙的成品 🎉", "success");
+  } catch (e) {
+    stopAllTimers();
+    state.phase = "idle"; state.macro = "idle";
+    renderStages(); updateHeader();
+    toast("演示中断：" + e.message, "error");
+  } finally {
+    setBusy("#demoBtn", false);
+    if (btn) btn.querySelector(".demo-btn-text").textContent = label || "案例演示 · 一条龙看完整流程";
+    $("#fissionBtn").textContent = state.phase === "done" ? "再做一份" : "一键出稿";
+  }
+}
+
+/* ---------- 历史记录 ---------- */
+function formatHistoryTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function openHistory() {
+  $("#historyDrawer").hidden = false;
+  $("#historyList").innerHTML = `<p class="history-empty">正在加载…</p>`;
+  try {
+    const data = await api("/api/pipeline/history");
+    renderHistoryList(data.items || []);
+  } catch (e) {
+    $("#historyList").innerHTML = `<p class="history-empty">加载失败：${escapeHtml(e.message)}</p>`;
+  }
+}
+function closeHistory() { $("#historyDrawer").hidden = true; }
+
+function renderHistoryList(items) {
+  if (!items.length) {
+    $("#historyList").innerHTML = `<p class="history-empty">还没有历史记录。生成一次后会自动保存在这里。</p>`;
+    return;
+  }
+  $("#historyList").innerHTML = items.map((it) => {
+    const cover = it.cover_url
+      ? `<img src="${escapeAttr(it.cover_url)}" alt="封面" loading="lazy" />`
+      : `<span class="hcard-noimg">无图</span>`;
+    const platform = PLATFORM_CN[it.platform] || it.platform || "未知";
+    const dot = it.status === "error" ? `<span class="hcard-status err" title="生成失败">●</span>`
+      : it.status === "warn" ? `<span class="hcard-status warn" title="部分成功">●</span>`
+      : "";
+    return `
+      <article class="hcard" data-id="${escapeAttr(it.id)}">
+        <div class="hcard-cover">${cover}</div>
+        <div class="hcard-info">
+          <div class="hcard-title">${dot}${escapeHtml(it.title || "未命名")}</div>
+          <div class="hcard-meta">${escapeHtml(platform)} · ${it.variant_count || 1} 条 · ${formatHistoryTime(it.created_at)}</div>
+        </div>
+        <button class="hcard-del" data-del="${escapeAttr(it.id)}" title="删除这条记录" aria-label="删除">🗑</button>
+      </article>`;
+  }).join("");
+}
+
+async function viewHistory(id) {
+  if (state.phase === "running") {
+    toast("正在生成中，等这次跑完再看历史哦", "warn");
+    return;
+  }
+  try {
+    const record = await api("/api/pipeline/history/" + encodeURIComponent(id));
+    if (!record.artifact) { toast("该记录没有可展示的成品", "warn"); return; }
+    // 第一次进入历史时，先记住当前工作台的结果，便于「返回」。
+    if (!state.viewingHistory) state.liveArtifact = state.artifact;
+    state.viewingHistory = true;
+    stopAllTimers();
+    state.phase = "done"; state.macro = "done";
+    state.artifact = record.artifact;
+    closeHistory();
+    renderFinal(state.artifact);
+    updateHistoryBackBtn();
+    $("#resultPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+    toast("已载入历史记录", "success");
+  } catch (e) {
+    toast("载入失败：" + e.message, "error");
+  }
+}
+
+function updateHistoryBackBtn() {
+  const btn = $("#historyBackBtn");
+  if (!btn) return;
+  if (!state.viewingHistory) { btn.hidden = true; return; }
+  btn.hidden = false;
+  btn.textContent = state.liveArtifact ? "← 返回我的生成结果" : "← 返回工作台";
+}
+
+function exitHistoryView() {
+  state.viewingHistory = false;
+  $("#historyBackBtn").hidden = true;
+  if (state.liveArtifact) {
+    state.artifact = state.liveArtifact;
+    state.phase = "done"; state.macro = "done";
+    renderFinal(state.artifact);
+    $("#resultPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  } else {
+    // 之前没有任何生成结果 → 回到干净的工作台。
+    state.artifact = null;
+    $("#resultPanel").hidden = true;
+    $("#resetBtn").hidden = true;
+    updateHeader();
+  }
+}
+
+async function deleteHistory(id) {
+  if (!confirm("确定删除这条历史记录吗？（只删除本机文本记录，不影响已下载的图片）")) return;
+  try {
+    await api("/api/pipeline/history/" + encodeURIComponent(id), { method: "DELETE" });
+    toast("已删除", "success");
+    openHistory();
+  } catch (e) {
+    toast("删除失败：" + e.message, "error");
+  }
+}
+
 /* ---------- 事件绑定 ---------- */
 function bind() {
+  $("#historyBtn").addEventListener("click", openHistory);
+  $("#historyBackBtn").addEventListener("click", exitHistoryView);
+  $("#historyClose").addEventListener("click", closeHistory);
+  $("#historyDrawer").querySelector(".history-mask").addEventListener("click", closeHistory);
+  $("#historyList").addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del]");
+    if (del) { e.stopPropagation(); deleteHistory(del.dataset.del); return; }
+    const card = e.target.closest(".hcard");
+    if (card) viewHistory(card.dataset.id);
+  });
   $("#sampleBtn").addEventListener("click", fillSample);
+  $("#demoBtn").addEventListener("click", playDemo);
   $("#extractBtn").addEventListener("click", extractInfo);
   $("#fissionBtn").addEventListener("click", doFission);
   $("#resetBtn").addEventListener("click", resetAll);
@@ -1263,7 +1568,19 @@ function bind() {
   });
   $("#modalClose").addEventListener("click", closeModal);
   $("#modal").querySelector(".modal-mask").addEventListener("click", closeModal);
+  $("#modal").addEventListener("click", (e) => {
+    const previewBtn = e.target.closest("[data-preview-image]");
+    if (!previewBtn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openImagePreview(Number(previewBtn.dataset.index), Number(previewBtn.dataset.previewImage));
+  });
   $("#modalCopybar").addEventListener("click", (e) => {
+    const dlBtn = e.target.closest("[data-download-image]");
+    if (dlBtn) {
+      downloadVariantImage(dlBtn);
+      return;
+    }
     const imgBtn = e.target.closest("[data-copy-image]");
     if (imgBtn) {
       copyVariantImage(imgBtn);
@@ -1272,7 +1589,20 @@ function bind() {
     const b = e.target.closest("[data-copy]");
     if (b) copyVariant(b);
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
+  $("#imagePreviewClose").addEventListener("click", closeImagePreview);
+  $("#imagePreview").querySelector(".image-preview-mask").addEventListener("click", closeImagePreview);
+  $("#imagePreviewPrev").addEventListener("click", () => moveImagePreview(-1));
+  $("#imagePreviewNext").addEventListener("click", () => moveImagePreview(1));
+  document.addEventListener("keydown", (e) => {
+    if (!$("#imagePreview").hidden) {
+      if (["Escape", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
+      if (e.key === "Escape") closeImagePreview();
+      if (e.key === "ArrowLeft") moveImagePreview(-1);
+      if (e.key === "ArrowRight") moveImagePreview(1);
+      return;
+    }
+    if (e.key === "Escape" && !$("#modal").hidden) closeModal();
+  });
 }
 
 function syncPromptMode() {
@@ -1282,7 +1612,6 @@ function syncPromptMode() {
 }
 
 spawnTwinkles();
-loadHealth();
 bind();
 syncPromptMode();
 updateHeader();

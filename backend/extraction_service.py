@@ -24,6 +24,18 @@ def load_sample() -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def load_demo_artifact() -> dict:
+    """返回一份「已经生成好」的成品，供前端案例演示一条龙重放整个流程。
+
+    这是从真实历史记录整理出来的固定示例（自带示例配图），完全离线可用，
+    不依赖图片 API，也不受用户历史增删影响。
+    """
+    path = config.SAMPLE_DATA_DIR / "demo_artifact.json"
+    if not path.exists():
+        raise FileNotFoundError("无演示成品数据")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def extract_from_url(
     url: str,
     *,

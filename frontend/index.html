@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>帖子裂变生成器 · 小红书/抖音/B站/公众号/视频号</title>
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/style.css?v=20260707b" />
 </head>
 <body>
   <!-- 持续动态背景：色斑漂浮 + 网格平移 + 星光闪烁 -->
@@ -27,7 +27,6 @@
         <div class="brand-name">帖子裂变生成器</div>
       </div>
       <p class="brand-desc">贴上你喜欢的链接，剩下的交给它——读懂、改写、配图，全程可见。</p>
-      <span id="providerBadge" class="badge">LLM: …</span>
 
       <div class="section-label">内容链接</div>
       <div class="link-input">
@@ -61,6 +60,11 @@
         <button id="extractBtn" class="link-btn primary">提取信息</button>
         <button id="sampleBtn" class="link-btn ghost">或试试一个示例 →</button>
       </div>
+      <button id="demoBtn" class="demo-btn" type="button">
+        <span class="demo-btn-icon">▶</span>
+        <span class="demo-btn-text">案例演示 · 一条龙看完整流程</span>
+      </button>
+      <p class="demo-hint">没有链接也没关系：点它，用一条已生成好的记录，把「读取 → 整理 → 写文案 → 出图」完整跑给你看。</p>
       <div id="extractProgress" class="extract-progress" aria-live="polite" hidden>
         <div class="extract-progress-head">
           <div>
@@ -137,6 +141,18 @@
             <span>作者</span>
             <input id="editAuthor" type="text" placeholder="可选" />
           </label>
+          <label class="field">
+            <span>图片模式</span>
+            <select id="imageMode">
+              <option value="high_fidelity">高仿</option>
+              <option value="replicate">复刻</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>配图数量</span>
+            <input id="imageCount" type="number" min="1" max="10" value="4" />
+            <small class="field-hint" id="imageCountHint">默认与原链接图片数量一致</small>
+          </label>
         </div>
         <label class="field">
           <span>标题</span>
@@ -200,6 +216,7 @@
         <div class="stage-head-left">
           <div class="stage-toprow">
             <span class="stage-label">创作进度</span>
+            <button id="historyBtn" class="history-btn" type="button">🕘 历史记录</button>
             <span id="liveBadge" class="live-badge" hidden>
               <span class="live-dot"></span>
               <span class="live-text">LIVE · T+<span id="elapsed">0.0</span>s</span>
@@ -304,7 +321,9 @@
 
       <!-- 完成：结果卡片墙 -->
       <div id="resultPanel" class="result-wrap" hidden>
+        <button id="historyBackBtn" class="history-back-btn" hidden>← 返回我的生成结果</button>
         <div id="rProvider" class="prov-note"></div>
+        <div id="diagnostics" class="diagnostics" hidden></div>
         <div id="imageNotice" class="image-notice" hidden></div>
         <div id="variantList" class="variant-wall"></div>
         <details class="api-fold">
@@ -341,7 +360,31 @@
     </div>
   </div>
 
+  <div id="imagePreview" class="image-preview" hidden>
+    <div class="image-preview-mask"></div>
+    <div class="image-preview-box" role="dialog" aria-modal="true" aria-label="图片预览">
+      <button id="imagePreviewClose" class="image-preview-close" aria-label="关闭图片预览">✕</button>
+      <button id="imagePreviewPrev" class="image-preview-nav image-preview-prev" aria-label="上一张图片">‹</button>
+      <img id="imagePreviewImg" class="image-preview-img" alt="图片预览" />
+      <button id="imagePreviewNext" class="image-preview-nav image-preview-next" aria-label="下一张图片">›</button>
+      <div id="imagePreviewCaption" class="image-preview-caption"></div>
+    </div>
+  </div>
+
+  <!-- 历史记录抽屉 -->
+  <div id="historyDrawer" class="history-drawer" hidden>
+    <div class="history-mask"></div>
+    <aside class="history-box" role="dialog" aria-modal="true" aria-label="历史生成记录">
+      <div class="history-head">
+        <h2>历史生成记录</h2>
+        <button id="historyClose" class="history-close" aria-label="关闭">✕</button>
+      </div>
+      <p class="history-hint">这里保存每次生成的文案与图片链接，点任意一条可回看。图片走远程预览，不占本机空间；需要时再单独下载。</p>
+      <div id="historyList" class="history-list"></div>
+    </aside>
+  </div>
+
   <div id="toasts" class="toasts"></div>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20260707b"></script>
 </body>
 </html>

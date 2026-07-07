@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
-from backend import config, extraction_service, image_service, skill_runtime
+from backend import config, extraction_service, history_store, image_service, skill_runtime
 from backend.models import ExtractedPost, GenerateOptions, GeneratedPost
 
 PIPELINE_JOBS: Dict[str, Dict[str, Any]] = {}
@@ -107,6 +107,9 @@ def _run(
     provider: Optional[str],
     variant_count: int,
 ) -> None:
+    # 跟踪「当前进行到哪一步 / 已拿到的提取信息」，失败时也能存下诊断记录。
+    current_step = "extract"
+    extracted: Optional[ExtractedPost] = None
     try:
         if edited_extracted is not None:
             _stage(job_id, "extract", status="running", percent=30, message="正在读取左下角编辑后的提取信息…")
@@ -122,6 +125,7 @@ def _run(
             raise RuntimeError("缺少可用于裂变的内容，请先提取或在左下角手动填写标题/正文。")
 
         options = skill_runtime.resolve_extra_prompt(extracted, options, provider)
+        current_step = "rewrite"
 
         _stage(
             job_id,
@@ -148,6 +152,7 @@ def _run(
             message=f"裂变生成完成，共 {variant_count} 条",
             output=_rewrite_output(variants),
         )
+        current_step = "images"
 
         has_image_error = any(v.get("image_error") for v in variants)
         has_image_result = any(
@@ -173,6 +178,16 @@ def _run(
         _finish(job_id, artifact)
     except Exception as exc:
         _fail(job_id, str(exc))
+        # 失败也要留痕：存一条带「运行诊断」的记录，方便事后翻出来看是哪一步、报什么错。
+        try:
+            created_at = get_job(job_id).get("created_at") if get_job(job_id) else None
+            history_store.save(
+                job_id,
+                _failure_artifact(current_step, str(exc), extracted),
+                created_at=created_at,
+            )
+        except Exception:  # noqa: BLE001 - 记录失败诊断不应再抛错
+            pass
 
 
 def _extract(
@@ -324,8 +339,9 @@ def _generate_variant_with_images(
     image_bundle = image_service.generate_images(
         generated,
         extracted,
-        count=4,
+        count=_resolve_image_count(options, extracted),
         extra_prompt=options.extra_prompt if options else None,
+        image_mode=options.image_mode if options else None,
     )
     on_images_done(index)
 
@@ -340,6 +356,14 @@ def _generate_variant_with_images(
         "image_api_ready": image_bundle.get("api_ready"),
         "image_error": image_bundle.get("error"),
     }
+
+
+def _resolve_image_count(options: Optional[GenerateOptions], extracted: ExtractedPost) -> int:
+    """决定每条生成多少张配图：优先用用户设置，否则默认与原链接图片数量一致。"""
+    requested = getattr(options, "image_count", None) if options else None
+    if requested is None:
+        requested = len(extracted.images or []) or 4
+    return max(1, min(10, int(requested)))
 
 
 def _rewrite(
@@ -400,6 +424,7 @@ def _finish(job_id: str, artifact: Dict[str, Any]) -> None:
         job = PIPELINE_JOBS.get(job_id)
         if not job:
             return
+        created_at = job.get("created_at")
         job.update({
             "status": "done",
             "percent": 100,
@@ -407,6 +432,11 @@ def _finish(job_id: str, artifact: Dict[str, Any]) -> None:
             "message": "成品已整合完成",
             "artifact": artifact,
         })
+    # 落盘到历史记录（放在锁外，且失败不影响主流程）。
+    try:
+        history_store.save(job_id, artifact, created_at=created_at)
+    except Exception:  # noqa: BLE001 - 历史保存是附加能力，绝不应阻断生成结果
+        pass
 
 
 def _fail(job_id: str, message: str) -> None:
@@ -505,6 +535,93 @@ def _artifact(extracted: ExtractedPost, variants: List[Dict[str, Any]]) -> Dict[
         "final_text": primary.get("final_text") or "",
         "variant_count": len(artifact_variants),
         "variants": artifact_variants,
+        "diagnostics": _build_diagnostics(extracted, artifact_variants),
+    }
+
+
+def _build_diagnostics(extracted: ExtractedPost, variants: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """把每一步的状态 + 真实报错汇总成「运行诊断」，供前端红/绿展示、事后排查。
+
+    status 取值：ok（成功）| warn（部分成功/有回退）| error（整步失败）。
+    """
+    # ① 抓取/读取
+    img_count = len(extracted.images or [])
+    extract_detail = f"{extracted.platform or '未知'} · 原图 {img_count} 张"
+    if extracted.video:
+        extract_detail += " · 含视频"
+    extract_step = {"id": "extract", "name": "抓取 / 读取", "status": "ok", "detail": extract_detail, "errors": []}
+
+    # ② 文案裂变
+    providers = [p for p in {v.get("provider") for v in variants} if p]
+    fallbacks = [v.get("fallback") for v in variants if v.get("fallback")]
+    rewrite_step = {
+        "id": "rewrite",
+        "name": "文案裂变",
+        "status": "warn" if fallbacks else "ok",
+        "detail": f"{' / '.join(providers) or '—'} · {len(variants)} 条" + ("（有回退）" if fallbacks else ""),
+        "errors": fallbacks,
+    }
+
+    # ③ 配图生成
+    all_imgs = [img for v in variants for img in (v.get("images") or []) if isinstance(img, dict)]
+    ok_count = sum(1 for img in all_imgs if img.get("url"))
+    total = len(all_imgs)
+    img_errors: List[str] = []
+    for v in variants:
+        for img in (v.get("images") or []):
+            if isinstance(img, dict) and not img.get("url") and img.get("error"):
+                img_errors.append(f"第{v.get('index')}条 {img.get('caption') or ''}：{img.get('error')}")
+        if v.get("image_error"):
+            img_errors.append(f"第{v.get('index')}条：{v.get('image_error')}")
+    if total == 0:
+        img_status = "warn"
+    elif ok_count == 0:
+        img_status = "error"
+    elif ok_count < total:
+        img_status = "warn"
+    else:
+        img_status = "ok"
+    images_step = {
+        "id": "images",
+        "name": "配图生成",
+        "status": img_status,
+        "detail": f"成功 {ok_count}/{total} 张" if total else "无配图",
+        "errors": img_errors[:12],
+    }
+
+    steps = [extract_step, rewrite_step, images_step]
+    overall = "error" if any(s["status"] == "error" for s in steps) else (
+        "warn" if any(s["status"] == "warn" for s in steps) else "ok"
+    )
+    return {"overall": overall, "steps": steps}
+
+
+def _failure_artifact(failed_step: str, message: str, extracted: Optional[ExtractedPost]) -> Dict[str, Any]:
+    """生成失败时的最小成品：只带「运行诊断」，标出是哪一步、报什么错。"""
+    step_names = {"extract": "抓取 / 读取", "rewrite": "文案裂变", "images": "配图生成"}
+    order = ["extract", "rewrite", "images"]
+    steps = []
+    reached_fail = False
+    for sid in order:
+        if sid == failed_step:
+            steps.append({"id": sid, "name": step_names[sid], "status": "error", "detail": "失败", "errors": [message]})
+            reached_fail = True
+        elif not reached_fail:
+            steps.append({"id": sid, "name": step_names[sid], "status": "ok", "detail": "已完成", "errors": []})
+        else:
+            steps.append({"id": sid, "name": step_names[sid], "status": "skip", "detail": "未执行", "errors": []})
+    ex_dump = extracted.model_dump() if extracted else {}
+    return {
+        "provider": None,
+        "extracted": ex_dump,
+        "copy": {"title": (ex_dump.get("title") or "生成失败")},
+        "images": [],
+        "final_text": "",
+        "variant_count": 0,
+        "variants": [],
+        "status": "error",
+        "error": message,
+        "diagnostics": {"overall": "error", "steps": steps},
     }
 
 

@@ -1,16 +1,19 @@
-"""图片生成接口预留层。
+"""图片生成接口层。
 
-当前没有接入真实图片模型时，返回 2-4 个待生成图片位和明确 prompt。
-接入方式：
-- 配 N8N_IMAGE_WEBHOOK_URL：让 n8n 负责图片生成工作流。
-- 或配 IMAGE_GENERATION_API_URL：直接把 prompts 发给图片模型 API。
+未配置真实图片模型时，返回 2-4 个待生成图片位和明确 prompt。
+图片高仿走 /v1/images/generations，图片复刻走 /v1/images/edits：
+{"model": "...", "prompt": "...", "size": "...", "image": "...或[...]"}。
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 from backend import config
 from backend.models import ExtractedPost, GeneratedPost
+
+IMAGE_MODE_HIGH_FIDELITY = "high_fidelity"
+IMAGE_MODE_REPLICATE = "replicate"
 
 
 def build_image_prompts(generated: GeneratedPost, extracted: ExtractedPost, count: int = 4) -> List[str]:
@@ -36,6 +39,15 @@ def build_image_prompts(generated: GeneratedPost, extracted: ExtractedPost, coun
             deduped.append(clean)
         if len(deduped) >= count:
             break
+
+    # 用户要求的张数可能超过已有提示词数量，补足编号补充图，保证按需出图。
+    supplement_index = 1
+    while len(deduped) < count:
+        deduped.append(
+            f"补充图 {supplement_index}，围绕《{title}》延展一个新的画面视角，竖版 3:4，"
+            f"风格与封面统一，画面干净有真实感。"
+        )
+        supplement_index += 1
     return deduped[:count]
 
 
@@ -44,34 +56,49 @@ def generate_images(
     extracted: ExtractedPost,
     count: int = 4,
     extra_prompt: Optional[str] = None,
+    image_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
+    mode = _normalize_image_mode(image_mode)
     display_prompts = build_image_prompts(generated, extracted, count=count)
     api_prompts = _apply_extra_prompt(display_prompts, extra_prompt)
+    reference_images = _reference_image_urls(extracted)
+    endpoint = _image_endpoint_for_mode(mode)
     payload = {
+        "endpoint": endpoint,
+        "image_mode": mode,
+        "model": config.IMAGE_GENERATION_MODEL,
+        "size": config.IMAGE_GENERATION_SIZE,
+        "prompts": api_prompts,
+        "count": len(api_prompts),
         "platform": generated.platform or extracted.platform,
         "title": generated.title,
         "body": generated.body,
         "tags": generated.tags,
-        "prompts": api_prompts,
-        "count": len(api_prompts),
-        "size": "1024x1365",
-        "aspect_ratio": "3:4",
         "source_url": extracted.source_url,
-        "source_images": extracted.images,
     }
+    if mode == IMAGE_MODE_REPLICATE and reference_images:
+        payload["image"] = _image_request_value(reference_images)
     public_request = {
         **payload,
         "prompts": display_prompts,
         "extra_prompt_applied": bool(extra_prompt),
     }
 
-    endpoint = config.N8N_IMAGE_WEBHOOK_URL or config.IMAGE_GENERATION_API_URL
+    if image_mode == IMAGE_MODE_REPLICATE and not endpoint:
+        return {
+            "mode": "api_fallback",
+            "api_ready": False,
+            "error": "缺少 IMAGE_EDIT_API_URL，无法调用图片复刻接口。",
+            "images": _pending_images(display_prompts),
+            "request": public_request,
+        }
+
     if endpoint:
         try:
             return {
                 "mode": "api",
                 "api_ready": True,
-                "images": _call_image_api(endpoint, payload, api_prompts, display_prompts),
+                "images": _call_image_api(endpoint, api_prompts, display_prompts, reference_images, mode),
                 "request": public_request,
             }
         except Exception as exc:
@@ -98,71 +125,74 @@ def _apply_extra_prompt(prompts: List[str], extra_prompt: Optional[str]) -> List
     return [f"{prompt}\n\n额外风格要求：{clean_extra}" for prompt in prompts]
 
 
+def _normalize_image_mode(image_mode: Optional[str]) -> str:
+    mode = str(image_mode or "").strip().lower()
+    if mode in {"replicate", "copy", "image_to_image", "edit", "edits", "复刻", "图生图"}:
+        return IMAGE_MODE_REPLICATE
+    return IMAGE_MODE_HIGH_FIDELITY
+
+
+def _image_endpoint_for_mode(image_mode: str) -> str:
+    if image_mode == IMAGE_MODE_REPLICATE:
+        return config.IMAGE_EDIT_API_URL
+    return config.IMAGE_GENERATION_API_URL
+
+
+def _reference_image_urls(extracted: ExtractedPost) -> List[str]:
+    candidates = list(extracted.images or [])
+    if extracted.video and extracted.video.cover:
+        candidates.append(extracted.video.cover)
+
+    urls: List[str] = []
+    for value in candidates:
+        clean = str(value or "").strip()
+        if not clean.startswith(("http://", "https://")):
+            continue
+        if clean not in urls:
+            urls.append(clean)
+        if len(urls) >= 8:
+            break
+    return urls
+
+
+def _image_request_value(reference_images: List[str]) -> Any:
+    if len(reference_images) == 1:
+        return reference_images[0]
+    return reference_images
+
+
 def _call_image_api(
     endpoint: str,
-    payload: Dict[str, Any],
     prompts: List[str],
     display_prompts: List[str],
+    reference_images: List[str],
+    image_mode: str,
 ) -> List[Dict[str, Any]]:
-    import httpx
-
-    headers = {"User-Agent": "post-clone/1.0"}
-    if config.IMAGE_GENERATION_API_KEY:
-        headers["Authorization"] = f"Bearer {config.IMAGE_GENERATION_API_KEY}"
-
-    if _is_openai_compatible_image_endpoint(endpoint):
-        return _call_openai_compatible_image_api(endpoint, headers, prompts, display_prompts)
-    if _is_ark_image_endpoint(endpoint):
-        return _call_ark_seedream_image_api(endpoint, headers, prompts, display_prompts)
-
-    resp = httpx.post(endpoint, json=payload, headers=headers, timeout=config.IMAGE_GENERATION_TIMEOUT)
-    _raise_for_status(resp)
-    data = resp.json()
-    return _normalize_images(data, display_prompts)
-
-
-def _is_openai_compatible_image_endpoint(endpoint: str) -> bool:
-    clean = endpoint.lower().rstrip("/")
-    return clean.endswith("/v1/images/generations")
-
-
-def _is_zexapi_image_endpoint(endpoint: str) -> bool:
-    clean = endpoint.lower().rstrip("/")
-    return "zexapi.com" in clean and clean.endswith("/v1/images/generations")
-
-
-def _is_ark_image_endpoint(endpoint: str) -> bool:
-    clean = endpoint.lower().rstrip("/")
-    return "volces.com" in clean and clean.endswith("/api/v3/images/generations")
-
-
-def _call_openai_compatible_image_api(
-    endpoint: str,
-    headers: Dict[str, str],
-    prompts: List[str],
-    display_prompts: List[str],
-) -> List[Dict[str, Any]]:
-    import httpx
-
     if not config.IMAGE_GENERATION_API_KEY:
         raise RuntimeError("缺少 IMAGE_GENERATION_API_KEY，无法调用图片生成接口。")
+    if image_mode == IMAGE_MODE_REPLICATE and not reference_images:
+        raise RuntimeError("图片复刻需要提取到至少一张原图链接，请先提取带图片的内容或补充图片链接。")
 
-    is_zexapi = _is_zexapi_image_endpoint(endpoint)
+    headers = {
+        "Authorization": f"Bearer {config.IMAGE_GENERATION_API_KEY}",
+        "Content-Type": "application/json",
+        "User-Agent": "post-clone/1.0",
+    }
 
     def request_one(idx: int, prompt: str) -> Dict[str, Any]:
+        import httpx
+
         display_prompt = display_prompts[idx] if idx < len(display_prompts) else prompt
-        api_prompt = _prepare_image_prompt(prompt)
+        api_prompt = _prepare_image_prompt(prompt, image_mode)
         request_body = {
             "model": config.IMAGE_GENERATION_MODEL,
             "prompt": api_prompt,
             "size": config.IMAGE_GENERATION_SIZE,
         }
-        if not is_zexapi:
-            request_body["n"] = 1
-        if config.IMAGE_GENERATION_QUALITY:
-            request_body["quality"] = config.IMAGE_GENERATION_QUALITY
+        if image_mode == IMAGE_MODE_REPLICATE:
+            request_body["image"] = _image_request_value(reference_images)
 
-        resp = httpx.post(endpoint, json=request_body, headers=headers, timeout=config.IMAGE_GENERATION_TIMEOUT)
+        resp = _post_image_with_retry(endpoint, request_body, headers)
         _raise_for_status(resp)
         data = resp.json()
         item = ((data.get("data") or [{}])[0]) if isinstance(data, dict) else {}
@@ -177,8 +207,9 @@ def _call_openai_compatible_image_api(
             "meta": {
                 "model": config.IMAGE_GENERATION_MODEL,
                 "size": config.IMAGE_GENERATION_SIZE,
-                "quality": config.IMAGE_GENERATION_QUALITY or None,
-                "provider": "zexapi-image2" if is_zexapi else "openai-compatible",
+                "provider": "image2-edits" if image_mode == IMAGE_MODE_REPLICATE else "image2-generations",
+                "image_mode": image_mode,
+                "reference_images_count": len(reference_images),
                 "usage": data.get("usage") if isinstance(data, dict) else None,
             },
         }
@@ -186,50 +217,37 @@ def _call_openai_compatible_image_api(
     return _run_image_prompt_requests(prompts, display_prompts, request_one)
 
 
-def _call_ark_seedream_image_api(
-    endpoint: str,
-    headers: Dict[str, str],
-    prompts: List[str],
-    display_prompts: List[str],
-) -> List[Dict[str, Any]]:
+def _post_image_with_retry(endpoint: str, request_body: Dict[str, Any], headers: Dict[str, str]) -> Any:
+    """调用图片 API，对「服务端断连/不完整响应/超时」这类临时错误做几次重试。
+
+    zexapi image2 在高并发或高负载时经常掐断连接（RemoteProtocolError），
+    重试通常就能拿到结果，比直接判失败体验好很多。
+    """
     import httpx
 
-    if not config.IMAGE_GENERATION_API_KEY:
-        raise RuntimeError("缺少 IMAGE_GENERATION_API_KEY，无法调用 Seedream 图片接口。")
-
-    def request_one(idx: int, prompt: str) -> Dict[str, Any]:
-        display_prompt = display_prompts[idx] if idx < len(display_prompts) else prompt
-        api_prompt = _prepare_image_prompt(prompt)
-        request_body = {
-            "model": config.IMAGE_GENERATION_MODEL,
-            "prompt": api_prompt,
-            "sequential_image_generation": "disabled",
-            "response_format": "url",
-            "size": config.IMAGE_GENERATION_SIZE,
-            "stream": False,
-            "watermark": True,
-        }
-        resp = httpx.post(endpoint, json=request_body, headers=headers, timeout=config.IMAGE_GENERATION_TIMEOUT)
-        _raise_for_status(resp)
-        data = resp.json()
-        item = ((data.get("data") or [{}])[0]) if isinstance(data, dict) else {}
-        url = _image_url_from_item(item)
-
-        return {
-            "id": f"img-{idx + 1}",
-            "status": "done" if url else "pending_api",
-            "url": url,
-            "prompt": display_prompt,
-            "caption": f"图 {idx + 1}",
-            "meta": {
-                "model": config.IMAGE_GENERATION_MODEL,
-                "size": config.IMAGE_GENERATION_SIZE,
-                "provider": "volcengine-ark-seedream",
-                "raw": item,
-            },
-        }
-
-    return _run_image_prompt_requests(prompts, display_prompts, request_one)
+    transient = (
+        httpx.RemoteProtocolError,  # Server disconnected / incomplete chunked read
+        httpx.ReadError,
+        httpx.ReadTimeout,
+        httpx.ConnectError,
+        httpx.ConnectTimeout,
+        httpx.WriteError,
+    )
+    attempts = config.IMAGE_GENERATION_RETRIES + 1
+    last_exc: Optional[Exception] = None
+    for attempt in range(attempts):
+        try:
+            return httpx.post(
+                endpoint,
+                json=request_body,
+                headers=headers,
+                timeout=config.IMAGE_GENERATION_TIMEOUT,
+            )
+        except transient as exc:
+            last_exc = exc
+            if attempt < attempts - 1:
+                time.sleep(1.5 * (attempt + 1))  # 逐次退避，给服务端喘口气
+    raise last_exc  # type: ignore[misc]
 
 
 def _run_image_prompt_requests(
@@ -241,42 +259,56 @@ def _run_image_prompt_requests(
     if not prompt_items:
         return _pending_images(display_prompts)
 
+    workers = max(1, min(len(prompt_items), config.IMAGE_GENERATION_CONCURRENCY))
     images: List[Optional[Dict[str, Any]]] = [None] * len(prompt_items)
-    with ThreadPoolExecutor(max_workers=min(len(prompt_items), 4)) as executor:
+    errors: List[str] = []
+    with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {
             executor.submit(request_one, idx, prompt): idx
             for idx, prompt in prompt_items
         }
         for future in as_completed(futures):
             idx = futures[future]
-            images[idx] = future.result()
+            try:
+                images[idx] = future.result()
+            except Exception as exc:
+                # 单张失败（如某个提示词被版权风控拒、超时）不应拖垮整批，
+                # 只把这一张标记为失败占位，其余成功的图照常返回。
+                errors.append(str(exc))
+                images[idx] = _failed_image(idx, display_prompts, str(exc))
 
-    return [image for image in images if image] or _pending_images(display_prompts)
+    results = [image for image in images if image]
+    # 只有当四张全部失败、一张可用图都没有时，才把错误抛给上层显示整体失败横幅。
+    if errors and not any(image.get("url") for image in results):
+        raise RuntimeError(errors[0])
+    return results or _pending_images(display_prompts)
 
 
-def _prepare_image_prompt(prompt: str) -> str:
+def _failed_image(idx: int, display_prompts: List[str], message: str) -> Dict[str, Any]:
+    prompt = display_prompts[idx] if idx < len(display_prompts) else ""
+    return {
+        "id": f"img-{idx + 1}",
+        "status": "error",
+        "url": None,
+        "prompt": prompt,
+        "caption": f"图 {idx + 1}",
+        "error": message,
+        "meta": None,
+    }
+
+
+def _prepare_image_prompt(prompt: str, image_mode: str) -> str:
     clean = " ".join(str(prompt).split())
-    if _needs_prompt_abstraction(clean):
+    if image_mode == IMAGE_MODE_REPLICATE:
         return (
-            "原创竖版社媒封面海报：一名虚构足球运动员在大型体育场灯光下庆祝进球，"
-            "画面动感、有冲击力，蓝白红运动配色，电影感摄影，真实体育新闻海报风格，"
-            "不使用任何真实球员肖像，不出现真实球队队徽、赛事标识、品牌 logo 或可识别文字，"
-            "不模仿具体摄影作品，保留标题留白区域，适合小红书封面。"
+            f"{clean}。请以参考图为准进行图生图复刻：严格保留原图里的主体、实物、空间结构、"
+            "材质、颜色、数量和相对位置，不新增、不删除、不替换任何核心物体；"
+            "只允许调整拍摄角度、镜头焦段、构图、光线、滤镜和整体质感。"
+            "适合房地产中介或商品展示的明亮、干净、真实质感，不出现可识别文字、水印或新 logo。"
         )
-    return (
-        f"{clean}。要求：原创画面，不使用真实人物肖像、真实品牌 logo、赛事标识或版权角色，"
-        "不出现可识别文字。"
-    )
-
-
-def _needs_prompt_abstraction(prompt: str) -> bool:
-    sensitive_terms = (
-        "姆巴佩", "罗纳尔多", "大罗", "梅西", "C罗", "内马尔", "哈兰德",
-        "世界杯", "FIFA", "欧冠", "NBA", "科比", "詹姆斯",
-        "法国队", "瑞典队", "阿根廷队", "葡萄牙队", "巴西队",
-    )
-    lowered = prompt.lower()
-    return any(term.lower() in lowered for term in sensitive_terms)
+    # 图片高仿沿用启用高仿/复刻功能之前的通用提示词：直接把场景提示词发给图片 API，
+    # 不再套用「虚构运动员海报」这类抽象改写，避免生成海报式画面。
+    return clean
 
 
 def _image_url_from_item(item: Any) -> Optional[str]:
@@ -313,45 +345,6 @@ def _raise_for_status(resp: Any) -> None:
     message = re.sub(r"sk-[A-Za-z0-9_*\\-]+", "[redacted-api-key]", message)
     message = re.sub(r"ark-[A-Za-z0-9_*\\-]+", "[redacted-api-key]", message)
     raise RuntimeError(f"图片 API 请求失败（HTTP {resp.status_code}）：{message}")
-
-
-def _normalize_images(data: Any, prompts: List[str]) -> List[Dict[str, Any]]:
-    raw_images = data.get("images") if isinstance(data, dict) else data
-    if isinstance(raw_images, dict):
-        raw_images = raw_images.get("data") or raw_images.get("items") or []
-    if not isinstance(raw_images, list):
-        raw_images = []
-
-    images: List[Dict[str, Any]] = []
-    for idx, item in enumerate(raw_images[:4]):
-        prompt = prompts[idx] if idx < len(prompts) else ""
-        if isinstance(item, str):
-            url = item
-            meta: Dict[str, Any] = {}
-        elif isinstance(item, dict):
-            url = (
-                item.get("url")
-                or item.get("image_url")
-                or item.get("output_url")
-                or item.get("b64_json")
-                or item.get("base64")
-            )
-            meta = item
-        else:
-            url = None
-            meta = {}
-        images.append({
-            "id": f"img-{idx + 1}",
-            "status": "done" if url else "pending_api",
-            "url": url,
-            "prompt": prompt,
-            "caption": f"图 {idx + 1}",
-            "meta": meta,
-        })
-
-    if images:
-        return images
-    return _pending_images(prompts)
 
 
 def _pending_images(prompts: List[str]) -> List[Dict[str, Optional[str]]]:

@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>模拟生成帖子 · 全流程 & 接口调用 Debug 全景图</title>
+<style>
+  :root{
+    --bg:#070b16; --bg2:#0c1224; --card:#111a30; --card2:#0e1628;
+    --line:#22304f; --txt:#dbe6ff; --dim:#8ea3c9; --dim2:#6b7ea3;
+    --cyan:#38e1ff; --violet:#a86bff; --green:#41e0a3; --amber:#ffcc57;
+    --red:#ff6b81; --pink:#ff7ac2; --blue:#5aa9ff;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;padding:32px 20px 80px;background:
+      radial-gradient(900px 500px at 15% -5%,#12204a55,transparent),
+      radial-gradient(800px 600px at 100% 0%,#3a1a5c44,transparent),
+      var(--bg);
+    color:var(--txt);font-family:-apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,Roboto,sans-serif;
+    line-height:1.6;
+  }
+  .wrap{max-width:1120px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 4px;background:linear-gradient(90deg,var(--cyan),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--dim);font-size:14px;margin-bottom:6px}
+  .meta{color:var(--dim2);font-size:12.5px;margin-bottom:26px}
+  .meta code{color:var(--cyan)}
+
+  .legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:14px 0 30px;font-size:12.5px;color:var(--dim)}
+  .chip{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:4px 11px}
+  .dot{width:9px;height:9px;border-radius:50%}
+
+  h2{font-size:19px;margin:44px 0 4px;display:flex;align-items:center;gap:10px}
+  h2 .num{font:700 13px/1 var(--mono);color:var(--bg);background:linear-gradient(135deg,var(--cyan),var(--violet));padding:6px 8px;border-radius:8px}
+  .h2note{color:var(--dim);font-size:13px;margin:0 0 16px 44px}
+
+  .stage{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,var(--card),var(--card2));padding:0;margin:16px 0;overflow:hidden}
+  .stage>summary{list-style:none;cursor:pointer;padding:16px 20px;display:flex;align-items:center;gap:12px;font-size:16px;font-weight:600}
+  .stage>summary::-webkit-details-marker{display:none}
+  .stage>summary::before{content:"▸";color:var(--cyan);transition:.2s;font-size:14px}
+  .stage[open]>summary::before{transform:rotate(90deg)}
+  .stage .pct{margin-left:auto;font:600 12px/1 var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:20px;padding:5px 10px}
+  .body{padding:4px 20px 22px}
+
+  .flowline{position:relative;margin:0 0 0 6px;padding:0 0 0 26px;border-left:2px dashed var(--line)}
+  .node{position:relative;margin:0 0 14px}
+  .node::before{content:"";position:absolute;left:-33px;top:7px;width:12px;height:12px;border-radius:50%;background:var(--bg);border:2px solid var(--cyan)}
+  .node.opt::before{border-color:var(--dim2)}
+  .node.fail::before{border-color:var(--red)}
+  .node .t{font-weight:600;font-size:14.5px}
+  .node .d{color:var(--dim);font-size:13px}
+  .arrow{color:var(--dim2);margin:0 6px}
+
+  .api{border:1px solid var(--line);border-radius:12px;background:var(--card2);margin:10px 0;overflow:hidden}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  .api table td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+  .api table tr:first-child td{border-top:none}
+  .api td.k{width:120px;color:var(--dim2);white-space:nowrap;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .api .title{padding:11px 12px;font-weight:600;font-size:14px;display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:#0e1730}
+  .verb{font:700 11px/1 var(--mono);padding:4px 7px;border-radius:6px;color:#04101f}
+  .GET{background:var(--green)} .POST{background:var(--cyan)} .DELETE{background:var(--red)}
+  .INT{background:var(--violet);color:#fff}
+  code,.mono{font-family:var(--mono);font-size:12.5px}
+  .path{color:var(--cyan);word-break:break-all}
+  .env{color:var(--amber)}
+  .file{color:var(--pink)}
+  .when{color:var(--green)}
+  .cond{color:var(--dim);font-size:12.5px}
+  .fail{color:var(--red)}
+  .tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid var(--line);color:var(--dim);margin:2px 4px 2px 0}
+  .tag.on{color:var(--green);border-color:#1f5a44}
+  .tag.opt{color:var(--amber);border-color:#5a4a1f}
+  .callout{border-left:3px solid var(--violet);background:#160f2c55;padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0;font-size:13px;color:var(--dim)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:720px){.grid2{grid-template-columns:1fr}.api td.k{width:96px}}
+
+  .dbg{width:100%;border-collapse:collapse;font-size:12.8px;margin-top:10px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .dbg th{background:#0e1730;text-align:left;padding:10px 12px;color:var(--cyan);font-size:12px}
+  .dbg td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top;color:var(--dim)}
+  .dbg td:first-child{color:var(--txt);white-space:nowrap}
+  .foot{color:var(--dim2);font-size:12px;margin-top:40px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>模拟生成帖子 · 全流程 &amp; 接口调用 Debug 全景图</h1>
+  <div class="sub">从「粘贴链接 / 编辑信息」到「多条成品 + 图片」的完整链路，标注<b>每个环节在什么时候调用哪个接口</b>、依赖哪个 <span class="env">环境变量</span>、失败时看哪里。</div>
+  <div class="meta">主入口：<code>POST /api/pipeline/run</code> → 后台线程 <code>pipeline_jobs._run()</code> → 前端轮询 <code>GET /api/pipeline/jobs/{id}</code>。三大阶段：<b>信息抓取 25% → 裂变生成 50% → 图片生成 25%</b>。</div>
+
+  <div class="legend">
+    <span class="chip"><span class="dot" style="background:var(--cyan)"></span>本机 FastAPI 接口</span>
+    <span class="chip"><span class="dot" style="background:var(--green)"></span>外部 API（联网）</span>
+    <span class="chip"><span class="dot" style="background:var(--violet)"></span>内部函数 / 无网络</span>
+    <span class="chip"><span class="dot" style="background:var(--amber)"></span>可选 · 取决于 .env</span>
+    <span class="chip"><span class="dot" style="background:var(--red)"></span>失败 / 回退点</span>
+  </div>
+
+  <!-- ================= 0 · 前端入口 ================= -->
+  <h2><span class="num">0</span> 前端入口：app.js 会调用的所有接口</h2>
+  <p class="h2note">页面加载 &amp; 用户操作时，<span class="file">frontend/app.js</span> 逐个打这些接口。先在这里对号入座，再往下看每条链路。</p>
+
+  <div class="api">
+    <div class="title"><span class="verb GET">GET</span><span class="path">/api/health</span><span class="tag on">启动即调</span></div>
+    <table>
+      <tr><td class="k">时机</td><td class="when">页面加载</td> — 探测各能力是否配好，前端据此显示开关状态。</tr>
+      <tr><td class="k">代码</td><td><span class="file">backend/app.py</span> · <code>health()</code></td></tr>
+      <tr><td class="k">返回</td><td>pipeline.{extract_workflow, rewrite_workflow, image_workflow, image_edit_workflow, video_workflow, gemini_video_enabled, audio_transcription_enabled, ffmpeg_available, tikhub_enabled, jizhile_enabled}</td></tr>
+      <tr><td class="k">Debug</td><td><span class="fail">任何环节「没反应」先看这里</span>：对应 flag 为 <code>false</code> = 该 <span class="env">.env</span> 没配，会走回退/占位。</td></tr>
+    </table>
+  </div>
+
+  <div class="grid2">
+    <div class="api"><div class="title"><span class="verb GET">GET</span><span class="path">/api/sample</span></div>
+      <table><tr><td class="k">时机</td><td>点「填充样例」。读 <span class="file">sample_data/xhs_sample.json</span>，纯本地。</td></tr></table></div>
+    <div class="api"><div class="title"><span class="verb POST">POST</span><span class="path">/api/extract</span></div>
+      <table><tr><td class="k">时机</td><td>左侧单独「提取」按钮（非一键）。逻辑与阶段①相同，但同步返回。</td></tr></table></div>
+    <div class="api"><div class="title"><span class="verb POST">POST</span><span class="path">/api/video/analyze</span></div>
+      <table><tr><td class="k">时机</td><td>手动触发 Gemini 视频理解，见阶段①-D。</td></tr></table></div>
+    <div class="api"><div class="title"><span class="verb GET">GET</span><span class="path">/api/video/transcription/{task_id}</span></div>
+      <table><tr><td class="k">时机</td><td>通义听悟异步任务，前端 <code>setInterval 10s</code> 轮询，见阶段①-C。</td></tr></table></div>
+    <div class="api"><div class="title"><span class="verb POST">POST</span><span class="path">/api/pipeline/run</span><span class="tag on">主流程</span></div>
+      <table><tr><td class="k">时机</td><td>点「一键生成」。body 带 url / extracted / options / variant_count / image_mode。返回 <code>jobId</code>。</td></tr></table></div>
+    <div class="api"><div class="title"><span class="verb GET">GET</span><span class="path">/api/pipeline/jobs/{jobId}</span><span class="tag on">轮询</span></div>
+      <table><tr><td class="k">时机</td><td><code>pollPipeline()</code> 循环拉进度，读 stages[].{status,percent,message,output} 与 artifact。</td></tr></table></div>
+    <div class="api"><div class="title"><span class="verb GET">GET</span><span class="path">/api/pipeline/history</span> · <span class="path">/history/{id}</span> · <span class="verb DELETE">DEL</span></div>
+      <table><tr><td class="k">时机</td><td>历史抽屉。落盘在 <span class="file">data/history/{job_id}.json</span>。</td></tr></table></div>
+    <div class="api"><div class="title"><span class="verb GET">GET</span><span class="path">/api/images/proxy?url=</span></div>
+      <table><tr><td class="k">时机</td><td>复制/下载生成图。后端代拉远程图，绕过浏览器跨域；<code>?download=1</code> 触发下载。</td></tr></table></div>
+  </div>
+
+  <!-- ================= 主流水线 ================= -->
+  <h2><span class="num">▶</span> 主流水线 pipeline_jobs._run()</h2>
+  <p class="h2note"><span class="file">backend/pipeline_jobs.py</span> 起一个后台线程串起三阶段；每阶段用 <code>_stage()</code> 写进度。整体百分比 = 阶段权重 <code>extract 25 / rewrite 50 / images 25</code>。</p>
+
+  <!-- Stage 1 -->
+  <details class="stage" open>
+    <summary><span class="dot" style="background:var(--cyan)"></span>阶段 ① 信息抓取 <code>extract</code><span class="pct">权重 25%</span></summary>
+    <div class="body">
+      <p class="cond">目标：拿到 <code>ExtractedPost</code>（title/body/tags/images/video…）。入口 <code>_extract()</code>，按下面顺序择一。</p>
+      <div class="flowline">
+
+        <div class="node opt"><div class="t">A · 用户在左下角编辑了「提取信息」 <span class="tag opt">优先</span></div>
+          <div class="d">前端传 <code>extracted</code> 时直接采用，<b>不抓取</b>，仅补 source_url 并走视频增强（D）。这是最常用、最稳的路径。</div></div>
+
+        <div class="node opt"><div class="t">B · 配了 n8n 抽取工作流 <span class="tag opt">可选</span></div>
+          <div class="d">若 <span class="env">N8N_EXTRACT_WEBHOOK_URL</span> 有值 → <code>POST</code> 该 webhook <span class="arrow">→</span> 读 <code>data.extracted</code>。<span class="fail">失败静默回退到 C</span>（不报错，保证可用）。</div></div>
+
+        <div class="node"><div class="t">C · 统一抽取服务 extraction_service.extract_from_url()</div>
+          <div class="d"><code>detect_platform(url)</code> 按域名判平台 <span class="arrow">→</span> <code>get_scraper()</code> 选抓取器：</div>
+        </div>
+      </div>
+
+      <div class="api">
+        <div class="title"><span class="verb GET">GET</span> TikHub <span class="cond">小红书 / 抖音 / 快手 / B站</span> <span class="tag opt">需 TIKHUB_API_KEY（抖音·B站强制走它）</span></div>
+        <table>
+          <tr><td class="k">代码</td><td><span class="file">backend/scrapers/tikhub.py</span> · <code>TikHubScraper.fetch()</code>，base <span class="env">TIKHUB_BASE_URL</span></td></tr>
+          <tr><td class="k">小红书</td><td><code>/api/v1/xiaohongshu/web/get_note_id_and_xsec_token</code> <span class="arrow">→</span> <code>/get_note_info_v7</code>（两步）</td></tr>
+          <tr><td class="k">抖音</td><td><code>/api/v1/douyin/web/fetch_one_video_by_share_url</code></td></tr>
+          <tr><td class="k">快手</td><td><code>/api/v1/kuaishou/web/fetch_one_video_by_url</code></td></tr>
+          <tr><td class="k">B 站</td><td><code>/api/v1/bilibili/web/fetch_one_video?bv_id=</code>（先从 URL 解析 BV 号）</td></tr>
+          <tr><td class="k">回退</td><td>小红书/快手无 key 时 → 本地 best-effort 抓取器 <span class="file">scrapers/xiaohongshu.py · kuaishou.py</span>（可选 <span class="env">XHS_COOKIE</span>）</td></tr>
+          <tr><td class="k fail">Debug</td><td class="fail">401=key 无效；抓不到内容→回退 needs_manual，raw.note 写原因，前端提示手动粘贴。</td></tr>
+        </table>
+      </div>
+
+      <div class="api">
+        <div class="title"><span class="verb POST">POST</span> 极致了/大家啦 <span class="cond">公众号文章 / 视频号</span> <span class="tag opt">需 JIZHILE_API_KEY</span></div>
+        <table>
+          <tr><td class="k">代码</td><td><span class="file">backend/scrapers/jizhile.py</span> · <code>JizhileScraper</code>，base <span class="env">JIZHILE_BASE_URL</span>（默认 dajiala.com）</td></tr>
+          <tr><td class="k">公众号</td><td>端点 <span class="env">JIZHILE_OFFICIAL_ACCOUNT_ENDPOINT</span>（需自行填）</td></tr>
+          <tr><td class="k">视频号</td><td>端点 <span class="env">JIZHILE_VIDEO_ACCOUNT_ENDPOINT</span>（默认 <code>/fbmain/monitor/v3/wxvideo</code>）</td></tr>
+          <tr><td class="k fail">Debug</td><td class="fail">端点未配 → 直接抛「未配置极致了接口端点」；套餐差异可调 payload_style / key_field。</td></tr>
+        </table>
+      </div>
+
+      <div class="flowline">
+        <div class="node"><div class="t">D · 视频增强 augment_with_video_analysis() <span class="cond">A/C 命中视频内容后都会走</span></div>
+          <div class="d">仅当平台属于视频类且抓到 <code>video.url</code> 时触发；音频转写 + 画面理解可并存（先转写后理解）。</div></div>
+      </div>
+
+      <div class="api">
+        <div class="title"><span class="verb GET">GET</span> 音频转写（口播转文字）<span class="tag opt">AUDIO_TRANSCRIPTION_* / 通义听悟</span></div>
+        <table>
+          <tr><td class="k">代码</td><td><span class="file">backend/audio_transcription_service.py</span> · <code>transcribe_video_url()</code></td></tr>
+          <tr><td class="k">步骤</td><td>下载视频 <span class="arrow">→</span> <b>ffmpeg 抽音频</b>（需 <span class="env">FFMPEG_BIN</span> / 系统 ffmpeg）<span class="arrow">→</span> 调 ASR</td></tr>
+          <tr><td class="k">generic</td><td><code>POST</code> <span class="env">AUDIO_TRANSCRIPTION_API_URL</span>（multipart 上传音频文件）</td></tr>
+          <tr><td class="k">通义听悟</td><td><span class="env">AUDIO_TRANSCRIPTION_PROVIDER=aliyun_tingwu</span>：SDK <code>CreateTask</code>（离线）→ 轮询 <code>GetTaskInfo</code>；未完成抛 <code>TranscriptionPendingError</code>，前端用 <code>/api/video/transcription/{task_id}</code> 接着轮询。</td></tr>
+          <tr><td class="k fail">Debug</td><td class="fail">无 ffmpeg → 报错；听悟 RAM 权限不足会明确提示缺哪个 Action。转写状态写 <code>raw.video_transcription_status</code>。</td></tr>
+        </table>
+      </div>
+
+      <div class="api">
+        <div class="title"><span class="verb POST">POST</span> Gemini 视频画面理解 <span class="tag opt">GEMINI_API_KEY + GEMINI_VIDEO_AUTO_EXTRACT</span></div>
+        <table>
+          <tr><td class="k">代码</td><td><span class="file">backend/gemini_video_service.py</span> · <code>analyze_video_url()</code></td></tr>
+          <tr><td class="k">接口</td><td><code>POST {GEMINI_API_BASE_URL}/v1beta/models/{GEMINI_VIDEO_MODEL}:generateContent</code></td></tr>
+          <tr><td class="k">视频入参</td><td>YouTube → <code>file_data.file_uri</code>；其它 → 下载后 inline（&lt; <span class="env">GEMINI_VIDEO_MAX_MB</span> 80MB），超限报错</td></tr>
+          <tr><td class="k">备选</td><td>也可改走 <span class="env">N8N_VIDEO_WEBHOOK_URL</span> 工作流（<code>_call_n8n_video_workflow</code>）</td></tr>
+          <tr><td class="k fail">Debug</td><td class="fail">走代理访问 Google 常见「连接被断开」→ 自动重试 <span class="env">GEMINI_VIDEO_MAX_RETRIES</span> 次。状态写 <code>raw.video_analysis_status</code>。</td></tr>
+        </table>
+      </div>
+
+      <p class="cond">阶段①产出后：<code>needs_manual</code> 且无 title/body → <span class="fail">整条流水线报错终止</span>（提示先提取或手填）。否则 <code>_stage(extract, done, 100)</code>，output 摘要含平台/标题/图片数/视频状态。</p>
+    </div>
+  </details>
+
+  <!-- Stage 2 -->
+  <details class="stage" open>
+    <summary><span class="dot" style="background:var(--violet)"></span>阶段 ② 裂变生成 <code>rewrite</code><span class="pct">权重 50%</span></summary>
+    <div class="body">
+      <p class="cond"><code>_generate_variants_with_images()</code>：按 <code>variant_count</code>（1–10）<b>并行</b>裂变，线程池最多 4 条。<b>每条文案一写完，立刻接力去生成它的图片（阶段③）</b>——所以②③在时间上是交叉重叠的。</p>
+      <div class="flowline">
+        <div class="node"><div class="t">前置 · resolve_extra_prompt() 隐藏风格提示词</div>
+          <div class="d">用户选了风格预设时，先用一次 LLM 把「原帖+风格」压成 120–260 字隐藏 <code>extra_prompt</code>，文案与图片共用。自定义/无风格则跳过。失败有本地兜底。</div></div>
+        <div class="node"><div class="t">核心 · skill_runtime.generate_post()（每条 variant 各调一次）</div>
+          <div class="d">读 <b>单一真源</b> Skill 文件拼 prompt：<span class="file">.claude/skills/social-post-clone/reference/prompt_template.md</span>（system）+ <span class="file">output_schema.json</span> + <span class="file">examples/xhs_example.json</span>（few-shot）<span class="arrow">→</span> 调 LLM <span class="arrow">→</span> 解析/清洗/校验成 <code>GeneratedPost</code>。<span class="fail">解析失败自动追加纠错提示重试 1 次</span>。</div></div>
+      </div>
+
+      <div class="api">
+        <div class="title">LLM 提供方 <code>get_llm(provider)</code> <span class="cond">provider 优先级：请求参数 → LLM_PROVIDER → 有 rewrite webhook 则 n8n → deepseek</span></div>
+        <table>
+          <tr><td class="k">n8n</td><td><span class="INT verb">POST</span> <span class="env">N8N_REWRITE_WEBHOOK_URL</span>（回退 <span class="env">N8N_WEBHOOK_URL</span>）· <span class="file">llm/n8n_provider.py</span>。FastAPI 拼好 system/user 后 POST，n8n 内部用 DeepSeek 出结构化 JSON。</td></tr>
+          <tr><td class="k">deepseek</td><td><code>POST {DEEPSEEK_BASE_URL}/chat/completions</code>（OpenAI 兼容）· 需 <span class="env">DEEPSEEK_API_KEY</span> · model <span class="env">DEEPSEEK_MODEL</span></td></tr>
+          <tr><td class="k">claude</td><td>Anthropic API · 需 <span class="env">ANTHROPIC_API_KEY</span> · <span class="file">llm/claude.py</span></td></tr>
+          <tr><td class="k">mock</td><td>纯本地假数据 · <span class="file">llm/mock.py</span> · <b>不配任何 key 也能跑通全流程</b></td></tr>
+          <tr><td class="k fail">回退链</td><td class="fail">主 provider 抛错 → <code>_rewrite()</code> 回退 deepseek（有 key）否则 mock，并在 variant.fallback 写明原因，前端可见。</td></tr>
+        </table>
+      </div>
+      <p class="cond">全部完成 → <code>_stage(rewrite, done, 100)</code>，message「裂变生成完成，共 N 条」。</p>
+    </div>
+  </details>
+
+  <!-- Stage 3 -->
+  <details class="stage" open>
+    <summary><span class="dot" style="background:var(--green)"></span>阶段 ③ 图片生成 <code>images</code><span class="pct">权重 25%</span></summary>
+    <div class="body">
+      <p class="cond"><code>image_service.generate_images()</code>：每条 variant 生成最多 4 张，图片间也<b>并行</b>（线程池 4）。<code>image_mode</code> 决定走哪个接口。</p>
+      <div class="api">
+        <div class="title"><span class="verb POST">POST</span> 文生图 / 图片高仿 <span class="cond">image_mode = high_fidelity（默认）</span></div>
+        <table>
+          <tr><td class="k">接口</td><td><span class="env">IMAGE_GENERATION_API_URL</span>（<code>/v1/images/generations</code>）· 不传 <code>image</code></td></tr>
+          <tr><td class="k">body</td><td><code>{ model:IMAGE_GENERATION_MODEL, prompt, size:IMAGE_GENERATION_SIZE }</code>，Bearer <span class="env">IMAGE_GENERATION_API_KEY</span></td></tr>
+        </table>
+      </div>
+      <div class="api">
+        <div class="title"><span class="verb POST">POST</span> 图生图 / 图片复刻 <span class="cond">image_mode = replicate</span></div>
+        <table>
+          <tr><td class="k">接口</td><td><span class="env">IMAGE_EDIT_API_URL</span>（<code>/v1/images/edits</code>）· 带 <code>image:[原图URL…]</code>（取自 extracted.images + video.cover）</td></tr>
+          <tr><td class="k">prompt</td><td>自动加「严格保留原主体，仅改角度/光线/构图/滤镜」约束</td></tr>
+          <tr><td class="k fail">前置</td><td class="fail">复刻至少要 1 张原图链接，否则报错；无 IMAGE_EDIT_API_URL → api_fallback 占位。</td></tr>
+        </table>
+      </div>
+      <div class="callout"><b>敏感词自动改写：</b><code>_prepare_image_prompt()</code> 检测到真实球员/球队/赛事（姆巴佩、世界杯、NBA…）会替换成「虚构运动员」通用描述，规避版权 400。其余 prompt 也统一追加「不用真人肖像/logo/文字」。</div>
+      <table class="dbg">
+        <tr><td>无任何图片接口配置</td><td>返回 <code>pending_api</code> 占位图（只给 prompt，不报错），前端显示「图片 API 尚未接入」。</td></tr>
+        <tr><td>接口报错</td><td>捕获成 <code>api_fallback</code> + <code>image_error</code>，保留 prompt 与占位图，不中断其它 variant。</td></tr>
+      </table>
+      <p class="cond">收尾 → <code>_stage(images, done, 100)</code> → <code>_artifact()</code> 整合 → <code>history_store.save()</code> 落盘 → job 置 <code>done / 100%</code>。前端 <code>pollPipeline</code> 的 done 分支渲染成品墙。</p>
+    </div>
+  </details>
+
+  <!-- ================= Debug 速查 ================= -->
+  <h2><span class="num">🔍</span> Debug 速查表：现象 → 去哪查</h2>
+  <table class="dbg">
+    <tr><th>现象</th><th>最可能的环节</th><th>怎么定位</th></tr>
+    <tr><td>页面一直「等待图片 API」</td><td>阶段③</td><td>查 <code>/api/pipeline/jobs/{id}</code> 里 <code>image_error</code> / <code>image_api_ready</code>；<code>/api/health</code> 看 image_workflow 是否 true。</td></tr>
+    <tr><td>图片 HTTP 400 + 版权文案</td><td>阶段③ prompt</td><td>prompt 含真实人物/球队/赛事/logo → 换虚构措辞（部分已自动改写，仍可能漏）。</td></tr>
+    <tr><td>图片 HTTP 401</td><td>阶段③ 鉴权</td><td><span class="env">IMAGE_GENERATION_API_KEY</span> 无效/未授权。</td></tr>
+    <tr><td>抓不到内容 / needs_manual</td><td>阶段① 抓取</td><td>看 <code>extracted.raw.note</code>；TikHub/极致了 key 与端点；或直接在左下角手填（路径 A）。</td></tr>
+    <tr><td>视频没有口播文字</td><td>阶段①-D 转写</td><td><code>raw.video_transcription_status</code>；查 ffmpeg 是否可用（health.ffmpeg_available）、听悟 RAM 权限。</td></tr>
+    <tr><td>视频没画面信息</td><td>阶段①-D Gemini</td><td><code>raw.video_analysis_status</code>；<span class="env">GEMINI_API_KEY</span> 与代理连通性（有自动重试）。</td></tr>
+    <tr><td>文案很假 / 是占位</td><td>阶段② provider</td><td>大概率跑在 <code>mock</code>；看 variant.<code>provider</code> 与 <code>fallback</code>；<code>/api/health</code> llm_provider。</td></tr>
+    <tr><td>文案报「生成失败」</td><td>阶段② 解析</td><td>LLM 没吐合法 JSON（已重试 1 次仍失败）；换 provider 或看 prompt_template/output_schema。</td></tr>
+    <tr><td>改了 .env 没生效</td><td>全局</td><td>config 只在启动读 <span class="file">.env</span> → <b>必须重启 uvicorn</b>。</td></tr>
+    <tr><td>复制/下载图片失败</td><td>/api/images/proxy</td><td>只允许当前生成结果或公网图；私网/非图片会 403/415。</td></tr>
+  </table>
+
+  <div class="callout" style="border-color:var(--cyan)">
+    <b>一句话链路：</b> <span class="mono">前端一键 → <span class="path">/api/pipeline/run</span> → 后台线程 → ①抓取(TikHub/极致了/n8n · 视频再叠加 听悟+Gemini) → ②裂变(n8n/DeepSeek/Claude/mock，每条独立) → ③图片(generations/edits，每条4张) → 整合落盘 → 前端轮询 <span class="path">/api/pipeline/jobs/{id}</span> 渲染。</span>
+  </div>
+
+  <div class="foot">生成于 2026-07-06 · 依据 backend/{app,pipeline_jobs,extraction_service,image_service,skill_runtime,config}.py 与 scrapers/ · llm/ 的真实代码整理。改了后端记得重启并更新本图。</div>
+
+</div>
+</body>
+</html>

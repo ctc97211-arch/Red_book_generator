@@ -91,6 +91,8 @@ class GenerateOptions(BaseModel):
     style_preset: Optional[str] = None       # 用户选择的生成风格，由后端转成隐藏额外提示词
     custom_extra_prompt: Optional[str] = None  # 用户手写的额外提示词
     extra_prompt: Optional[str] = None       # 后端解析后的隐藏额外提示词，传给文案和图片模型
+    image_mode: Optional[str] = None         # 图片模式：high_fidelity 文生图 | replicate 图生图
+    image_count: Optional[int] = None        # 每条生成的配图数量，默认与原链接图片数量一致
     variant_index: Optional[int] = None    # 裂变内部字段：第几条
     variant_total: Optional[int] = None    # 裂变内部字段：总条数
 

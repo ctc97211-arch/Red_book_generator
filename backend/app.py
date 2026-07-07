@@ -17,6 +17,7 @@ from backend import (
     config,
     extraction_service,
     gemini_video_service,
+    history_store,
     jobs,
     pipeline_jobs,
     skill_runtime,
@@ -49,7 +50,8 @@ def health():
         "pipeline": {
             "extract_workflow": bool(config.N8N_EXTRACT_WEBHOOK_URL),
             "rewrite_workflow": bool(config.N8N_REWRITE_WEBHOOK_URL),
-            "image_workflow": bool(config.N8N_IMAGE_WEBHOOK_URL or config.IMAGE_GENERATION_API_URL),
+            "image_workflow": bool(config.IMAGE_GENERATION_API_URL),
+            "image_edit_workflow": bool(config.IMAGE_EDIT_API_URL),
             "video_workflow": bool(config.N8N_VIDEO_WEBHOOK_URL),
             "gemini_video_enabled": bool(config.GEMINI_VIDEO_AUTO_EXTRACT and config.GEMINI_API_KEY),
             "gemini_video_model": config.GEMINI_VIDEO_MODEL,
@@ -194,8 +196,43 @@ def pipeline_job_status(job_id: str):
     return job
 
 
+@app.get("/api/pipeline/demo")
+def pipeline_demo():
+    """返回一份「已生成好」的固定成品，供前端案例演示一条龙重放整个流程。"""
+    try:
+        return extraction_service.load_demo_artifact()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="无演示成品数据")
+
+
+@app.get("/api/pipeline/history")
+def pipeline_history():
+    """历史生成记录列表（摘要，按时间倒序）。"""
+    return {"items": history_store.list_records()}
+
+
+@app.get("/api/pipeline/history/{job_id}")
+def pipeline_history_detail(job_id: str):
+    """单条历史记录的完整成品，供前端回看。"""
+    record = history_store.get_record(job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="历史记录不存在。")
+    return record
+
+
+@app.delete("/api/pipeline/history/{job_id}")
+def pipeline_history_delete(job_id: str):
+    """删除一条历史记录（仅删本地文本记录，图片本就在远程）。"""
+    if not history_store.delete_record(job_id):
+        raise HTTPException(status_code=404, detail="历史记录不存在。")
+    return {"deleted": job_id}
+
+
 @app.get("/api/images/proxy")
-def proxy_generated_image(url: str = Query(..., min_length=1)):
+def proxy_generated_image(
+    url: str = Query(..., min_length=1),
+    download: int = Query(0),
+):
     """Fetch generated images through the app origin so the browser can copy them."""
     target_url = url.strip()
     parsed = urlparse(target_url)
@@ -236,10 +273,16 @@ def proxy_generated_image(url: str = Query(..., min_length=1)):
         log.exception("image proxy failed")
         raise HTTPException(status_code=502, detail=f"图片下载失败：{exc}")
 
+    headers = {"Cache-Control": "private, max-age=300"}
+    if download:
+        ext = media_type.split("/")[-1].split("+")[0] or "png"
+        if ext == "jpeg":
+            ext = "jpg"
+        headers["Content-Disposition"] = f'attachment; filename="post-image.{ext}"'
     return Response(
         content=b"".join(chunks),
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers=headers,
     )
 
 
@@ -266,6 +309,15 @@ def _is_public_http_url(parsed) -> bool:
             return False
     return bool(addresses)
 
+
+# ---- 历史记录本地图片托管（base64 图片落盘后从这里访问）----
+# 必须在 "/" 之前挂载，否则会被前端静态目录的 catch-all 抢先匹配。
+history_store.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    history_store.MEDIA_URL_PREFIX,
+    StaticFiles(directory=str(history_store.MEDIA_DIR)),
+    name="history-media",
+)
 
 # ---- 前端静态托管（必须放在所有 /api 路由之后）----
 # html=True 时，访问 "/" 自动返回 frontend/index.html。
